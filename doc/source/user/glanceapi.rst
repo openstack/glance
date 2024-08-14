@@ -524,7 +524,8 @@ The list of metadata headers that Glance accepts are listed below.
 * ``x-image-meta-container_format``
 
   This header is required, unless reserving an image. Valid values are one of
-  ``aki``, ``ari``, ``ami``, ``bare``, ``ova``, ``ovf``, or ``docker``.
+  ``aki``, ``ari``, ``ami``, ``bare``, ``ova``, ``ovf``, ``docker`` or
+  ``luks``.
 
   For more information, see :ref:`formats`.
 

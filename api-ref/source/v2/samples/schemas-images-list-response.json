@@ -64,7 +64,8 @@
                             "ovf",
                             "ova",
                             "docker",
-                            "compressed"
+                            "compressed",
+                            "luks"
                         ],
                         "type": [
                             "null",

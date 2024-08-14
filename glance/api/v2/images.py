@@ -28,6 +28,7 @@ from oslo_config import cfg
 from oslo_log import log as logging
 from oslo_serialization import jsonutils as json
 from oslo_utils import timeutils as oslo_timeutils
+from oslo_utils import uuidutils
 import requests
 import webob.exc
 
@@ -58,6 +59,15 @@ CONF.import_opt('show_multiple_locations', 'glance.common.config')
 CONF.import_opt('hashing_algorithm', 'glance.common.config')
 
 PROXYABLE_HOSTS = ['os_glance_stage_host', 'os_glance_hash_op_host']
+
+# names of image properties exclusive to encrypted images
+OS_ENCRYPT_PARAMS = ['os_encrypt_key_id', 'os_encrypt_format',
+                     'os_encrypt_key_deletion_policy']
+
+# names of deprecated image properties exclusive to legacy encrypted images
+# historically produced by Cinder
+OS_ENCRYPT_PARAMS_LEGACY = ['cinder_encryption_key_id',
+                            'cinder_encryption_key_deletion_policy']
 
 
 def proxy_response_error(orig_code, orig_explanation):
@@ -90,11 +100,144 @@ class ImagesController(object):
 
         self._key_manager = key_manager.API(CONF)
 
+    def _register_as_secret_consumer(self, context, image):
+        """Register image as secret consumer.
+
+        Adds an image as a secret consumer to the secret referenced by the
+        os_encrypt_key_id metadata property of the image.
+
+        Raises an exception if the secret consumer registration fails.
+        """
+        encryption_key_id = utils.get_encryption_key_id_from_image(
+            image.extra_properties)
+
+        # kwargs as required by barbicanclient.secrets.add_consumer()
+        consumer_data = {
+            'service': 'glance',
+            'resource_type': 'image',
+            'resource_id': image.image_id
+        }
+
+        try:
+            msg = ('Registering secret consumer for image %s at secret %s' %
+                   (image.image_id, encryption_key_id))
+            LOG.debug(msg)
+            self._key_manager.add_consumer(context, encryption_key_id,
+                                           consumer_data)
+        except castellan_exception.Forbidden as e:
+            msg = ("Unable to register image as secret consumer: %s" %
+                   e.message)
+            raise webob.exc.HTTPForbidden(explanation=msg)
+        except (castellan_exception.ManagedObjectNotFoundError) as e:
+            msg = ("Unable to register image as secret consumer, "
+                   "secret not found: %s" % e.message)
+            raise webob.exc.HTTPBadRequest(explanation=msg)
+        # ValueError is thrown by barbicanclient if secret UUID is malformed
+        except ValueError as e:
+            msg = ("Unable to register image as secret consumer: %s" %
+                   str(e))
+            raise webob.exc.HTTPBadRequest(explanation=msg)
+        # consider unreachable/broken Key Manager fatal and abort
+        except castellan_exception.KeyManagerError as e:
+            msg = ("Unable to register image as secret consumer: %s" %
+                   e.message)
+            raise webob.exc.HTTPServerError(explanation=msg)
+
+    def _validate_encryption_parameters(self, image, extra_properties):
+        mandatory_keys = {'os_encrypt_format',
+                          'os_encrypt_key_id'}
+        optional_keys = {'os_encrypt_key_deletion_policy'}
+        all_keys = mandatory_keys.union(optional_keys)
+
+        if image.get('container_format') == 'luks':
+            for k in mandatory_keys:
+                if k not in extra_properties:
+                    msg = ("Encrypted image with container_format 'luks' "
+                           "is missing mandatory encryption parameter '%s'."
+                           % k)
+                    raise webob.exc.HTTPBadRequest(explanation=msg)
+        else:
+            # if the container_format is not luks and none of the encryption
+            # parameters were specified, this image does not count as encrypted
+            # NOTE(mhen): legacy Cinder images with cinder_encryption_key_*
+            # properties and container_format=bare will bail out here as all
+            # checks below concern only the new format.
+            if not any(k in extra_properties for k in all_keys):
+                return
+
+        if any(
+            p.startswith('os_encrypt_') for p in extra_properties
+        ) and any(
+            p.startswith('cinder_encryption_key_') for p in extra_properties
+        ):
+            msg = ("Deprecated cinder_encryption_key_* properties may not be "
+                   "used together with os_encrypt_* properties.")
+            raise webob.exc.HTTPBadRequest(explanation=msg)
+
+        # all mandatory keys must be present
+        for k in mandatory_keys:
+            if k not in extra_properties:
+                msg = ("Image encryption metadata was provided but "
+                       "incomplete: the mandatory encryption parameter '%s' "
+                       "is missing." % k)
+                raise webob.exc.HTTPBadRequest(explanation=msg)
+
+        key_id = extra_properties.get('os_encrypt_key_id', None)
+        if key_id is not None:
+            if not uuidutils.is_uuid_like(key_id):
+                msg = ("The value of the os_encrypt_key_id property is not a "
+                       "valid UUID: %s" % key_id)
+                raise webob.exc.HTTPBadRequest(explanation=msg)
+
+        key_deletion_policy = extra_properties.get(
+            'os_encrypt_key_deletion_policy', None)
+        if key_deletion_policy is not None:
+            valid_policies = ['on_image_deletion', 'do_not_delete']
+            if key_deletion_policy not in valid_policies:
+                msg = ("Invalid value for property "
+                       "'os_encrypt_key_deletion_policy'. "
+                       "Must be one of: %s" % ", ".join(valid_policies))
+                raise webob.exc.HTTPBadRequest(explanation=msg)
+
+        os_encrypt_format = extra_properties.get('os_encrypt_format', None)
+        if os_encrypt_format is not None:
+            valid_formats = ['LUKSv1', 'LUKSv2']
+            if os_encrypt_format not in valid_formats:
+                msg = ("Invalid value for property 'os_encrypt_format'. "
+                       "Must be one of: %s" % ", ".join(valid_formats))
+                raise webob.exc.HTTPBadRequest(explanation=msg)
+
+        valid_fmt_combinations = [
+            ('bare', 'qcow2'),
+            ('luks', 'raw'),
+            ('luks', 'gpt'),
+        ]
+        container_format = image.get('container_format')
+        disk_format = image.get('disk_format')
+        if (container_format, disk_format) not in valid_fmt_combinations:
+            msg = ("Invalid container_format and disk_format combination for "
+                   "encrypted image: ('%s', '%s'). "
+                   "Must be one of: %s" % (container_format, disk_format,
+                                           ", ".join("(%s, %s)" % t for t in
+                                                     valid_fmt_combinations)))
+            raise webob.exc.HTTPBadRequest(explanation=msg)
+
     @utils.mutating
     def create(self, req, image, extra_properties, tags):
         image_factory = self.gateway.get_image_factory(req.context)
         image_repo = self.gateway.get_repo(req.context)
+        new_image = None
+        is_encrypted = utils.get_encryption_key_id_from_image(
+            extra_properties) is not None
         try:
+            self._validate_encryption_parameters(image, extra_properties)
+            # for encrypted image, restrict the visibility to private because
+            # secrets in the Key Manager are project-bound and cannot be
+            # shared across different projects.
+            if is_encrypted and image.get('visibility') != 'private':
+                msg = ("Encrypted images must be created with visibility set "
+                       "to private.")
+                raise webob.exc.HTTPBadRequest(explanation=msg)
             if 'owner' not in image:
                 image['owner'] = req.context.project_id
 
@@ -102,35 +245,56 @@ class ImagesController(object):
                                       self.policy).add_image()
 
             ks_quota.enforce_image_count_total(req.context, req.context.owner)
-            image = image_factory.new_image(extra_properties=extra_properties,
-                                            tags=tags, **image)
-            image_repo.add(image)
+            new_image = image_factory.new_image(
+                extra_properties=extra_properties, tags=tags, **image)
+            # If the image is encrypted, register it as secret consumer.
+            # Will raise an exception if consumer registration fails and
+            # aborts the creation process.
+            if is_encrypted:
+                self._register_as_secret_consumer(req.context, new_image)
+            image_repo.add(new_image)
         except (exception.DuplicateLocation,
                 exception.Invalid) as e:
+            if is_encrypted and new_image is not None:
+                self._unregister_as_secret_consumer(req.context, new_image)
             raise webob.exc.HTTPBadRequest(explanation=e.msg)
         except (exception.ReservedProperty,
                 exception.ReadonlyProperty) as e:
+            if is_encrypted and new_image is not None:
+                self._unregister_as_secret_consumer(req.context, new_image)
             raise webob.exc.HTTPForbidden(explanation=e.msg)
         except exception.Forbidden as e:
             LOG.debug("User not permitted to create image")
+            if is_encrypted and new_image is not None:
+                self._unregister_as_secret_consumer(req.context, new_image)
             raise webob.exc.HTTPForbidden(explanation=e.msg)
         except exception.LimitExceeded as e:
             LOG.warning(str(e))
+            if is_encrypted and new_image is not None:
+                self._unregister_as_secret_consumer(req.context, new_image)
             raise webob.exc.HTTPRequestEntityTooLarge(
                 explanation=e.msg, request=req, content_type='text/plain')
         except exception.Duplicate as e:
+            if is_encrypted and new_image is not None:
+                self._unregister_as_secret_consumer(req.context, new_image)
             raise webob.exc.HTTPConflict(explanation=e.msg)
         except exception.NotAuthenticated as e:
+            if is_encrypted and new_image is not None:
+                self._unregister_as_secret_consumer(req.context, new_image)
             raise webob.exc.HTTPUnauthorized(explanation=e.msg)
         except glance_store.exceptions.TimeoutError as e:
             LOG.error(_("Filesystem store operation timed out: %s"), e.msg)
+            if is_encrypted and new_image is not None:
+                self._unregister_as_secret_consumer(req.context, new_image)
             raise webob.exc.HTTPServiceUnavailable(explanation=e.msg,
                                                    request=req)
         except TypeError as e:
             LOG.debug(str(e))
+            if is_encrypted and new_image is not None:
+                self._unregister_as_secret_consumer(req.context, new_image)
             raise webob.exc.HTTPBadRequest(explanation=e)
 
-        return image
+        return new_image
 
     def _bust_import_lock(self, admin_image_repo, admin_task_repo,
                           image, task, task_id):
@@ -332,6 +496,18 @@ class ImagesController(object):
 
         try:
             image = image_repo.get(image_id)
+            # Only allow specific methods for importing encrypted images.
+            # Exclude glance-download because the encryption key might reside
+            # in a different key manager, making the key unavailable.
+            valid_imports_encrypted = ['copy-image', 'glance-direct',
+                                       'web-download']
+            has_enc_params = any(
+                p in image.extra_properties for p in
+                OS_ENCRYPT_PARAMS + OS_ENCRYPT_PARAMS_LEGACY)
+            if has_enc_params and import_method not in valid_imports_encrypted:
+                msg = _("Image with encryption properties is not allowed "
+                        "for import with method '%s'") % import_method
+                raise exception.Conflict(msg)
             if image.status == 'active' and import_method != "copy-image":
                 msg = _("Image with status active cannot be target for import")
                 raise exception.Conflict(msg)
@@ -658,6 +834,13 @@ class ImagesController(object):
         path = change['path']
         path_root = path[0]
         value = change['value']
+        if utils.get_encryption_key_id_from_image(image.extra_properties):
+            if path_root == 'visibility':
+                msg = _("Cannot modify visibility of encrypted images.")
+                raise webob.exc.HTTPForbidden(msg)
+            if path_root in ['disk_format', 'container_format']:
+                msg = _("Cannot modify %s of encrypted images." % path_root)
+                raise webob.exc.HTTPForbidden(msg)
         if path_root == 'locations' and not value:
             msg = _("Cannot set locations to empty list.")
             raise webob.exc.HTTPForbidden(msg)
@@ -717,30 +900,67 @@ class ImagesController(object):
                 msg = _("Property %s does not exist.")
                 raise webob.exc.HTTPConflict(msg % path_root)
 
+    def _unregister_as_secret_consumer(self, context, image):
+        """Unregister image as secret consumer.
+
+        Removes the image from the secret consumers of the secret referenced
+        by the os_encrypt_key_id metadata property of the image.
+
+        Errors are logged but do not raise an exception.
+        """
+        encryption_key_id = utils.get_encryption_key_id_from_image(
+            image.extra_properties)
+
+        # kwargs as required by barbicanclient.secrets.remove_consumer()
+        consumer_data = {
+            'service': 'glance',
+            'resource_type': 'image',
+            'resource_id': image.image_id
+        }
+
+        try:
+            msg = ('Unregistering secret consumer for image %s from secret '
+                   '%s' % (image.image_id, encryption_key_id))
+            LOG.debug(msg)
+            self._key_manager.remove_consumer(context, encryption_key_id,
+                                              consumer_data)
+        except castellan_exception.Forbidden:
+            msg = ('Not allowed to unregister consumer for encryption key %s' %
+                   encryption_key_id)
+            LOG.warning(msg)
+        except (castellan_exception.ManagedObjectNotFoundError, KeyError):
+            msg = 'Could not find consumer registration or encryption key ' \
+                  'for key id %s' % encryption_key_id
+            LOG.warning(msg)
+        except ValueError as e:
+            msg = ('Failed to unregister as consumer for encryption key %s '
+                   '("%s")' % (encryption_key_id, str(e)))
+            LOG.warning(msg)
+        except castellan_exception.KeyManagerError as e:
+            msg = ('Failed to unregister as consumer for encryption key %s '
+                   '("%s")' % (encryption_key_id, str(e)))
+            LOG.warning(msg)
+
     def _delete_encryption_key(self, context, image):
-        props = image.extra_properties
+        key_id = utils.get_encryption_key_id_from_image(image.extra_properties)
+        del_policy = utils.get_encryption_key_deletion_policy_from_image(
+            image.extra_properties)
 
-        cinder_encryption_key_id = props.get('cinder_encryption_key_id')
-        if cinder_encryption_key_id is None:
-            return
-
-        deletion_policy = props.get('cinder_encryption_key_deletion_policy',
-                                    '')
-        if deletion_policy != 'on_image_deletion':
+        if del_policy != 'on_image_deletion':
             return
 
         try:
-            self._key_manager.delete(context, cinder_encryption_key_id)
+            self._key_manager.delete(context, key_id)
         except castellan_exception.Forbidden:
-            msg = ('Not allowed to delete encryption key %s' %
-                   cinder_encryption_key_id)
+            msg = ('Not allowed to delete image encryption key %s' %
+                   key_id)
             LOG.warning(msg)
         except (castellan_exception.ManagedObjectNotFoundError, KeyError):
-            msg = 'Could not find encryption key %s' % cinder_encryption_key_id
+            msg = 'Could not find image encryption key %s' % key_id
             LOG.warning(msg)
         except castellan_exception.KeyManagerError:
-            msg = ('Failed to delete cinder encryption key %s' %
-                   cinder_encryption_key_id)
+            msg = ('Failed to delete image encryption key %s' %
+                   key_id)
             LOG.warning(msg)
 
     @utils.mutating
@@ -929,9 +1149,14 @@ class ImagesController(object):
                         "image data has failed because "
                         "it cannot be found at %(fn)s"), {'fn': file_path})
 
+            extra_properties = image.extra_properties
             image.delete()
-            self._delete_encryption_key(req.context, image)
             image_repo.remove(image)
+            if utils.get_encryption_key_id_from_image(
+                extra_properties
+            ) is not None:
+                self._unregister_as_secret_consumer(req.context, image)
+                self._delete_encryption_key(req.context, image)
         except (glance_store.Forbidden, exception.Forbidden) as e:
             LOG.debug("User not permitted to delete image '%s'", image_id)
             raise webob.exc.HTTPForbidden(explanation=e.msg)
@@ -1457,6 +1682,10 @@ class RequestDeserializer(wsgi.JSONRequestDeserializer):
             raise webob.exc.HTTPForbidden(explanation=msg)
         if any(path_root.startswith(ns) for ns in self._reserved_namespaces):
             msg = _("Attribute '%s' is reserved.") % path_root
+            raise webob.exc.HTTPForbidden(explanation=msg)
+        if path_root in OS_ENCRYPT_PARAMS + OS_ENCRYPT_PARAMS_LEGACY:
+            msg = _("Attribute '%s' of an encrypted image cannot be changed "
+                    "after image creation.") % path_root
             raise webob.exc.HTTPForbidden(explanation=msg)
 
         if change['op'] == 'remove':

@@ -15,3 +15,4 @@ Glance User Guide
    glancemetadefcatalogapi
    signature
    os_hash_algo
+   image-encryption

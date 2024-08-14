@@ -14,6 +14,7 @@
 #    under the License.
 
 import datetime
+import ddt
 import hashlib
 import http.client as http
 import os
@@ -73,6 +74,8 @@ CHKSUM1 = '43254c3edf6972c9f1cb309543d38a8c'
 FAKEHASHALGO = 'fake-name-for-sha512'
 MULTIHASH1 = hashlib.sha512(b'glance').hexdigest()
 MULTIHASH2 = hashlib.sha512(b'image_service').hexdigest()
+
+ENCRYPT_FORMAT = 'LUKSv1'
 
 
 TASK_ID_1 = 'b3006bd0-461e-4228-88ea-431c14e918b4'
@@ -194,6 +197,7 @@ class FakeImage(object):
         self.image_id = self.id
 
 
+@ddt.ddt
 class TestImagesController(base.IsolatedUnitTest):
 
     def setUp(self):
@@ -1332,6 +1336,370 @@ class TestImagesController(base.IsolatedUnitTest):
                               self.controller.create, request, image=image,
                               extra_properties=image_properties, tags=[])
 
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'container_format': 'bare',
+            'disk_format': 'raw',
+            'cinder_encryption_key_id': fake_encryption_key,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        lambda fake_encryption_key: {
+            'container_format': 'luks',
+            'disk_format': 'gpt',
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_create_encrypted_registers_secret_consumer(self, gen_properties):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[])
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        properties = gen_properties(fake_encryption_key)
+        self.controller.create(
+            request, image={
+                'name': 'image-1',
+                'container_format': properties.pop('container_format'),
+                'disk_format': properties.pop('disk_format'),
+                'visibility': 'private'
+            },
+            extra_properties=properties,
+            tags=[])
+        # Make sure that the secret consumer entry is registered correctly
+        self.assertEqual(1, len(fake_secret_object.consumers))
+
+    @ddt.data(
+        {
+            'os_encrypt_key_id': UUID1,
+        },
+        {
+            'os_encrypt_format': 'some-format',
+        },
+    )
+    def test_create_luks_missing_encryption_params(self, extra_props):
+        request = unit_test_utils.get_fake_request()
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            "Encrypted image with container_format 'luks' "
+            "is missing mandatory encryption parameter.*",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'luks',
+                'disk_format': 'gpt',
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    def test_create_raw_no_encryption_key_id(self):
+        request = unit_test_utils.get_fake_request()
+        extra_props = {
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            ".*'os_encrypt_key_id' is missing.",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'bare',
+                'disk_format': 'raw',
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    def test_create_raw_no_encryption_format(self):
+        request = unit_test_utils.get_fake_request()
+        extra_props = {
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+        }
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            ".*'os_encrypt_format' is missing.",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'bare',
+                'disk_format': 'raw',
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    def test_create_wrong_key_deletion_policy(self):
+        request = unit_test_utils.get_fake_request()
+        extra_props = {
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_format': 'some-format',
+            'os_encrypt_key_deletion_policy': 'bogus',
+        }
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            "Invalid value for property 'os_encrypt_key_deletion_policy'.*",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'luks',
+                'disk_format': 'gpt',
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    @ddt.data(
+        {
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_format': ENCRYPT_FORMAT,
+            'cinder_encryption_key_deletion_policy': 'some-format',
+        },
+        {
+            'cinder_encryption_key_id': UUID1,
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_format': 'some-format',
+        },
+    )
+    def test_create_wrong_enc_param_combination(self, extra_props):
+        request = unit_test_utils.get_fake_request()
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            "Deprecated cinder_encryption_key_\\* properties may not be "
+            "used together with os_encrypt_\\* properties.",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'luks',
+                'disk_format': 'gpt',
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    def test_create_invalid_os_encrypt_format(self):
+        request = unit_test_utils.get_fake_request()
+        extra_props = {
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_format': 'bogus'
+        }
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            "Invalid value for property 'os_encrypt_format'.*",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'luks',
+                'disk_format': 'gpt',
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    @ddt.data(
+        None,
+        "ami",
+        "ari",
+        "aki",
+        "ovf",
+        "ova",
+        "docker",
+        "compressed",
+    )
+    def test_create_ineligible_encryption_container_format(self,
+                                                           container_format):
+        request = unit_test_utils.get_fake_request()
+        extra_props = {
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_format': ENCRYPT_FORMAT
+        }
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            "Invalid container_format and disk_format combination.*",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': container_format,
+                'disk_format': 'gpt',
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    @ddt.data(
+        None,
+        "ami",
+        "ari",
+        "aki",
+        "vhd",
+        "vhdx",
+        "vmdk",
+        "vdi",
+        "iso",
+        "ploop"
+    )
+    def test_create_ineligible_encryption_disk_format(self, disk_format):
+        request = unit_test_utils.get_fake_request()
+        extra_props = {
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_format': ENCRYPT_FORMAT
+        }
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            "Invalid container_format and disk_format combination.*",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'bare',
+                'disk_format': disk_format,
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    @ddt.data(
+        ('luks', 'qcow2'),
+        ('bare', 'raw'),
+        ('bare', 'gpt'),
+    )
+    def test_create_invalid_encryption_format_combination(self, formats):
+        request = unit_test_utils.get_fake_request()
+        extra_props = {
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_format': ENCRYPT_FORMAT
+        }
+        container_format, disk_format = formats
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            "Invalid container_format and disk_format combination.*",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': container_format,
+                'disk_format': disk_format,
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
+    @ddt.data(
+        'bogus',
+        '',
+        '0a922bac-00b9-46ae-9a01-503c4b76e1f1+abc',
+        '0a922bac00b946ae9a01503c4',
+        '0a922bac00b9-46ae9a-01503c-4b76-ab',
+    )
+    def test_create_invalid_encryption_key_id(self, key_id):
+        request = unit_test_utils.get_fake_request()
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            'The value of the os_encrypt_key_id property '
+            'is not a valid UUID.*',
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'luks',
+                'disk_format': 'gpt',
+                'visibility': 'private'
+            },
+            extra_properties={
+                'os_encrypt_key_id': key_id,
+                'os_encrypt_format': ENCRYPT_FORMAT,
+                'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            },
+            tags=[])
+
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        {
+            'container_format': 'bare',
+            'disk_format': 'raw',
+            'cinder_encryption_key_id': UUID1,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        {
+            'container_format': 'luks',
+            'disk_format': 'gpt',
+            'os_encrypt_key_id': UUID1,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_create_nonexistent_encryption_key_id(self, properties):
+        request = unit_test_utils.get_fake_request()
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            'Unable to register image as secret consumer, '
+            'secret not found: %s' % UUID1,
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': properties.pop('container_format'),
+                'disk_format': properties.pop('disk_format'),
+                'visibility': 'private'
+            },
+            extra_properties=properties,
+            tags=[])
+
+    @ddt.data(
+        exception.LimitExceeded('test'),
+        exception.DuplicateLocation(),
+        exception.Invalid(),
+        exception.ReservedProperty(),
+        exception.ReadonlyProperty(),
+        exception.Forbidden(),
+        exception.Duplicate(),
+        exception.NotAuthenticated(),
+        store.exceptions.TimeoutError(),
+        TypeError()
+    )
+    @mock.patch(
+        'glance.api.v2.images.ImagesController._unregister_as_secret_consumer')
+    @mock.patch('castellan.tests.unit.key_manager.mock_key_manager.'
+                'MockKeyManager.add_consumer')
+    def test_create_failure_unregisters_consumer(self, side_effect,
+                                                 mock_add_consumer,
+                                                 mock_unregister_consumer):
+        request = unit_test_utils.get_fake_request()
+
+        with mock.patch.object(self.controller.gateway,
+                               "get_repo") as mock_get_repo:
+            mock_repo = mock_get_repo.return_value
+            mock_repo.add.side_effect = side_effect
+
+            self.assertRaises(  # noqa, type of exception is not relevant
+                Exception,
+                self.controller.create,
+                request,
+                image={
+                    'name': 'image-1',
+                    'visibility': 'private',
+                    'container_format': 'luks',
+                    'disk_format': 'gpt'
+                },
+                extra_properties={
+                    'os_encrypt_key_id': UUID1,
+                    'os_encrypt_format': ENCRYPT_FORMAT
+                },
+                tags=[]
+            )
+            mock_add_consumer.assert_called_once()
+            mock_unregister_consumer.assert_called_once()
+
     def test_update_no_changes(self):
         request = unit_test_utils.get_fake_request()
         output = self.controller.update(request, UUID1, changes=[])
@@ -1602,6 +1970,28 @@ class TestImagesController(base.IsolatedUnitTest):
         ]
         self.assertRaises(webob.exc.HTTPConflict,
                           self.controller.update, request, UUID1, changes)
+
+    @ddt.data(
+        [{'op': 'replace', 'path': ['disk_format'], 'value': 'qcow2'}],
+        [{'op': 'replace', 'path': ['container_format'], 'value': 'bare'}],
+        [{'op': 'replace', 'path': ['visibility'], 'value': 'public'}],
+    )
+    def test_update_replace_attribute_conflicting_with_encryption(self, op):
+        image = {
+            'id': str(uuid.uuid4()),
+            'status': 'queued',
+            'disk_format': 'gpt',
+            'container_format': 'luks',
+            'properties': {
+                'os_encrypt_key_id': UUID1,
+                'os_encrypt_format': ENCRYPT_FORMAT
+            }
+        }
+        self.db.image_create(None, image)
+        request = unit_test_utils.get_fake_request()
+        self.assertRaises(webob.exc.HTTPForbidden,
+                          self.controller.update,
+                          request, image['id'], op)
 
     def test_prop_protection_with_create_and_permitted_role(self):
         enforcer = glance.api.policy.Enforcer(
@@ -3539,6 +3929,46 @@ class TestImagesController(base.IsolatedUnitTest):
         # a task
         mock_new_task.assert_not_called()
 
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        {
+            'cinder_encryption_key_id': UUID1
+        },
+        {
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion'
+        },
+        {
+            'os_encrypt_key_id': UUID1
+        },
+        {
+            'os_encrypt_key_deletion_policy': 'on_image_deletion'
+        },
+        {
+            'os_encrypt_format': ENCRYPT_FORMAT
+        }
+    )
+    @mock.patch.object(glance.domain.TaskFactory, 'new_task')
+    @mock.patch.object(glance.notifier.ImageRepoProxy, 'get')
+    def test_image_import_rejects_encryption(self, extra_props, mock_get,
+                                             mock_new_task):
+        request = unit_test_utils.get_fake_request()
+        mock_get.return_value = FakeImage(status='queued')
+        mock_get.return_value.extra_properties = extra_props
+        import_request = {
+            'method': {
+                'name': 'glance-download',
+                'glance_image_id': UUID1,
+                'glance_region': 'REGION4'
+            }
+        }
+        self.assertRaisesRegex(webob.exc.HTTPConflict,
+                               "Image with encryption properties is not "
+                               "allowed for import.*",
+                               self.controller.import_image,
+                               request, UUID4, import_request)
+        # Make sure we failed early and never even created a task
+        mock_new_task.assert_not_called()
+
     @mock.patch.object(glance.notifier.ImageRepoProxy, 'get')
     @mock.patch('glance.quota.keystone.enforce_image_size_total')
     def test_image_import_quota_fail(self, mock_enforce, mock_get):
@@ -3815,13 +4245,20 @@ class TestImagesController(base.IsolatedUnitTest):
                                                fake_encryption_key)
         self.assertEqual(fake_encryption_key, key._id)
 
-    def test_delete_encryption_key_no_deletion_policy(self):
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'cinder_encryption_key_id': fake_encryption_key,
+        },
+        lambda fake_encryption_key: {
+            'os_encrypt_key_id': fake_encryption_key,
+        }
+    )
+    def test_delete_encryption_key_no_deletion_policy(self, gen_extra_props):
         request = unit_test_utils.get_fake_request()
         fake_encryption_key = self.controller._key_manager.store(
             request.context, mock.Mock())
-        props = {
-            'cinder_encryption_key_id': fake_encryption_key,
-        }
+        props = gen_extra_props(fake_encryption_key)
         image = _domain_fixture(
             UUID2, name='image-2', owner=TENANT2,
             checksum='ca425b88f047ce8ec45ee90e813ada91',
@@ -3834,14 +4271,23 @@ class TestImagesController(base.IsolatedUnitTest):
                                                fake_encryption_key)
         self.assertEqual(fake_encryption_key, key._id)
 
-    def test_delete_encryption_key_do_not_delete(self):
-        request = unit_test_utils.get_fake_request()
-        fake_encryption_key = self.controller._key_manager.store(
-            request.context, mock.Mock())
-        props = {
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
             'cinder_encryption_key_id': fake_encryption_key,
             'cinder_encryption_key_deletion_policy': 'do_not_delete',
+        },
+        lambda fake_encryption_key: {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'do_not_delete',
+            'os_encrypt_format': ENCRYPT_FORMAT,
         }
+    )
+    def test_delete_encryption_key_do_not_delete(self, gen_extra_props):
+        request = unit_test_utils.get_fake_request()
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, mock.Mock())
+        props = gen_extra_props(fake_encryption_key)
         image = _domain_fixture(
             UUID2, name='image-2', owner=TENANT2,
             checksum='ca425b88f047ce8ec45ee90e813ada91',
@@ -3854,14 +4300,23 @@ class TestImagesController(base.IsolatedUnitTest):
                                                fake_encryption_key)
         self.assertEqual(fake_encryption_key, key._id)
 
-    def test_delete_encryption_key_forbidden(self):
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'cinder_encryption_key_id': fake_encryption_key,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        lambda fake_encryption_key: {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_delete_encryption_key_forbidden(self, gen_extra_props):
         request = unit_test_utils.get_fake_request()
         fake_encryption_key = self.controller._key_manager.store(
             request.context, mock.Mock())
-        props = {
-            'cinder_encryption_key_id': fake_encryption_key,
-            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
-        }
+        props = gen_extra_props(fake_encryption_key)
         image = _domain_fixture(
             UUID2, name='image-2', owner=TENANT2,
             checksum='ca425b88f047ce8ec45ee90e813ada91',
@@ -3876,14 +4331,23 @@ class TestImagesController(base.IsolatedUnitTest):
                                                fake_encryption_key)
         self.assertEqual(fake_encryption_key, key._id)
 
-    def test_delete_encryption_key_not_found(self):
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'cinder_encryption_key_id': fake_encryption_key,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        lambda fake_encryption_key: {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_delete_encryption_key_not_found(self, gen_extra_props):
         request = unit_test_utils.get_fake_request()
         fake_encryption_key = self.controller._key_manager.store(
             request.context, mock.Mock())
-        props = {
-            'cinder_encryption_key_id': fake_encryption_key,
-            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
-        }
+        props = gen_extra_props(fake_encryption_key)
         image = _domain_fixture(
             UUID2, name='image-2', owner=TENANT2,
             checksum='ca425b88f047ce8ec45ee90e813ada91',
@@ -3898,14 +4362,23 @@ class TestImagesController(base.IsolatedUnitTest):
                                                fake_encryption_key)
         self.assertEqual(fake_encryption_key, key._id)
 
-    def test_delete_encryption_key_error(self):
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'cinder_encryption_key_id': fake_encryption_key,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        lambda fake_encryption_key: {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_delete_encryption_key_error(self, gen_extra_props):
         request = unit_test_utils.get_fake_request()
         fake_encryption_key = self.controller._key_manager.store(
             request.context, mock.Mock())
-        props = {
-            'cinder_encryption_key_id': fake_encryption_key,
-            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
-        }
+        props = gen_extra_props(fake_encryption_key)
         image = _domain_fixture(
             UUID2, name='image-2', owner=TENANT2,
             checksum='ca425b88f047ce8ec45ee90e813ada91',
@@ -3920,16 +4393,91 @@ class TestImagesController(base.IsolatedUnitTest):
                                                fake_encryption_key)
         self.assertEqual(fake_encryption_key, key._id)
 
-    def test_delete_encryption_key(self):
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'container_format': 'bare',
+            'disk_format': 'raw',
+            'cinder_encryption_key_id': fake_encryption_key,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        lambda fake_encryption_key: {
+            'container_format': 'luks',
+            'disk_format': 'gpt',
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_delete_encrypted_unregisters_secret_consumer(self,
+                                                          gen_properties):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[])
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        properties = gen_properties(fake_encryption_key)
+        created_image = self.controller.create(
+            request, image={
+                'name': 'image-1', 'visibility': 'private',
+                'container_format': properties.pop('container_format'),
+                'disk_format': properties.pop('disk_format')
+            },
+            extra_properties=properties,
+            tags=[])
+        image_id = created_image.image_id
+        self.controller.delete(request, image_id)
+        # Make sure that the secret consumer entry is unregistered
+        self.assertEqual(0, len(fake_secret_object.consumers))
+
+    @mock.patch.object(glance.notifier.ImageRepoProxy, 'remove')
+    @mock.patch('castellan.tests.unit.key_manager.mock_key_manager.'
+                'MockKeyManager.delete')
+    def test_delete_encrypted_preserves_secret_on_exception(self,
+                                                            mock_key_delete,
+                                                            mock_img_remove):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[])
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        extra_props = {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+        created_image = self.controller.create(
+            request, image={
+                'name': 'image-1', 'visibility': 'private',
+                'container_format': 'luks', 'disk_format': 'gpt'
+            },
+            extra_properties=extra_props,
+            tags=[])
+        image_id = created_image.image_id
+        mock_img_remove.side_effect = RuntimeError
+        self.assertRaises(RuntimeError, self.controller.delete,
+                          request, image_id)
+        mock_key_delete.assert_not_called()
+        self.assertEqual(1, len(fake_secret_object.consumers))
+
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'cinder_encryption_key_id': fake_encryption_key,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        lambda fake_encryption_key: {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_delete_encryption_key(self, gen_extra_props):
         request = unit_test_utils.get_fake_request()
         fake_encryption_key = self.controller._key_manager.store(
             request.context, mock.Mock())
-        props = {
-            'cinder_encryption_key_id': fake_encryption_key,
-            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
-        }
+        props = gen_extra_props(fake_encryption_key)
         image = _domain_fixture(
-            UUID2, name='image-2', owner=TENANT2,
+            UUID2, name='image-2', owner=TENANT2, visibility='private',
+            container_format='luks', disk_format='gpt',
             checksum='ca425b88f047ce8ec45ee90e813ada91',
             os_hash_algo=FAKEHASHALGO, os_hash_value=MULTIHASH1,
             created_at=DATETIME, updated_at=DATETIME, size=1024,
@@ -3940,13 +4488,27 @@ class TestImagesController(base.IsolatedUnitTest):
                           self.controller._key_manager.get,
                           request.context, fake_encryption_key)
 
-    def test_delete_no_encryption_key_id(self):
-        request = unit_test_utils.get_fake_request()
-        extra_props = {
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        {
             'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        {
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
         }
+    )
+    @mock.patch(
+        'glance.api.v2.images.ImagesController._validate_encryption_parameters'
+    )
+    def test_delete_no_encryption_key_id(self, extra_props, mock_validate):
+        request = unit_test_utils.get_fake_request()
         created_image = self.controller.create(request,
-                                               image={'name': 'image-1'},
+                                               image={
+                                                   'name': 'image-1',
+                                                   'visibility': 'private',
+                                                   'container_format': 'luks',
+                                                   'disk_format': 'gpt'
+                                               },
                                                extra_properties=extra_props,
                                                tags=[])
         image_id = created_image.image_id
@@ -3957,32 +4519,36 @@ class TestImagesController(base.IsolatedUnitTest):
         self.assertTrue(image['deleted'])
         self.assertEqual('deleted', image['status'])
 
-    def test_delete_invalid_encryption_key_id(self):
-        request = unit_test_utils.get_fake_request()
-        extra_props = {
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        {
+            'container_format': 'bare',
+            'disk_format': 'raw',
             'cinder_encryption_key_id': 'invalid',
             'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        {
+            'container_format': 'luks',
+            'disk_format': 'gpt',
+            'os_encrypt_key_id': 'invalid',
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
         }
-        created_image = self.controller.create(request,
-                                               image={'name': 'image-1'},
-                                               extra_properties=extra_props,
-                                               tags=[])
-        image_id = created_image.image_id
-        self.controller.delete(request, image_id)
-        # Ensure that image is deleted
-        image = self.db.image_get(request.context, image_id,
-                                  force_show_deleted=True)
-        self.assertTrue(image['deleted'])
-        self.assertEqual('deleted', image['status'])
-
-    def test_delete_invalid_encryption_key_deletion_policy(self):
+    )
+    @mock.patch(
+        'glance.api.v2.images.ImagesController._register_as_secret_consumer'
+    )
+    def test_delete_invalid_encryption_key_id(self, mock_reg_sc, props):
         request = unit_test_utils.get_fake_request()
-        extra_props = {
-            'cinder_encryption_key_deletion_policy': 'invalid',
+        image_spec = {
+            'name': 'image-1',
+            'visibility': 'private',
+            'container_format': props.pop('container_format'),
+            'disk_format': props.pop('disk_format'),
         }
         created_image = self.controller.create(request,
-                                               image={'name': 'image-1'},
-                                               extra_properties=extra_props,
+                                               image=image_spec,
+                                               extra_properties=props,
                                                tags=[])
         image_id = created_image.image_id
         self.controller.delete(request, image_id)
@@ -4389,6 +4955,174 @@ class TestImagesController(base.IsolatedUnitTest):
             self.controller.get_locations,
             request, str(uuid.uuid4()))
 
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'cinder_encryption_key_id': fake_encryption_key,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        lambda fake_encryption_key: {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_register_secret_consumer(self, gen_extra_props):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[])
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        props = gen_extra_props(fake_encryption_key)
+        image = _domain_fixture(
+            UUID2, name='image-2', owner=TENANT2,
+            container_format='luks', disk_format='gpt',
+            checksum='ca425b88f047ce8ec45ee90e813ada91',
+            os_hash_algo=FAKEHASHALGO, os_hash_value=MULTIHASH1,
+            created_at=DATETIME, updated_at=DATETIME, size=1024,
+            virtual_size=3072, extra_properties=props)
+        self.controller._register_as_secret_consumer(request.context, image)
+        self.assertEqual(1, len(fake_secret_object.consumers))
+        self.assertEqual(
+            {
+                'service': 'glance',
+                'resource_type': 'image',
+                'resource_id': UUID2
+            },
+            fake_secret_object.consumers[0]
+        )
+
+    @mock.patch('castellan.tests.unit.key_manager.mock_key_manager.'
+                'MockKeyManager.add_consumer')
+    def test_register_secret_consumer_forbidden(self, add_consumer_mock):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[])
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        props = {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+        image = _domain_fixture(
+            UUID2, name='image-2', owner=TENANT2,
+            container_format='luks', disk_format='gpt',
+            checksum='ca425b88f047ce8ec45ee90e813ada91',
+            os_hash_algo=FAKEHASHALGO, os_hash_value=MULTIHASH1,
+            created_at=DATETIME, updated_at=DATETIME, size=1024,
+            virtual_size=3072, extra_properties=props)
+        add_consumer_mock.side_effect = castellan_exception.Forbidden
+        self.assertRaises(webob.exc.HTTPForbidden,
+                          self.controller._register_as_secret_consumer,
+                          request.context, image)
+
+    @mock.patch('castellan.tests.unit.key_manager.mock_key_manager.'
+                'MockKeyManager.add_consumer')
+    def test_register_secret_consumer_not_found(self, add_consumer_mock):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[])
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        props = {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+        image = _domain_fixture(
+            UUID2, name='image-2', owner=TENANT2,
+            container_format='luks', disk_format='gpt',
+            checksum='ca425b88f047ce8ec45ee90e813ada91',
+            os_hash_algo=FAKEHASHALGO, os_hash_value=MULTIHASH1,
+            created_at=DATETIME, updated_at=DATETIME, size=1024,
+            virtual_size=3072, extra_properties=props)
+        add_consumer_mock.side_effect = \
+            castellan_exception.ManagedObjectNotFoundError
+        self.assertRaises(webob.exc.HTTPBadRequest,
+                          self.controller._register_as_secret_consumer,
+                          request.context, image)
+
+    @mock.patch('castellan.tests.unit.key_manager.mock_key_manager.'
+                'MockKeyManager.add_consumer')
+    def test_register_secret_consumer_bad_secret_id(self, add_consumer_mock):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[])
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        props = {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+        image = _domain_fixture(
+            UUID2, name='image-2', owner=TENANT2,
+            container_format='luks', disk_format='gpt',
+            checksum='ca425b88f047ce8ec45ee90e813ada91',
+            os_hash_algo=FAKEHASHALGO, os_hash_value=MULTIHASH1,
+            created_at=DATETIME, updated_at=DATETIME, size=1024,
+            virtual_size=3072, extra_properties=props)
+        add_consumer_mock.side_effect = ValueError
+        self.assertRaises(webob.exc.HTTPBadRequest,
+                          self.controller._register_as_secret_consumer,
+                          request.context, image)
+
+    @mock.patch('castellan.tests.unit.key_manager.mock_key_manager.'
+                'MockKeyManager.add_consumer')
+    def test_register_secret_consumer_key_manager_error(self,
+                                                        add_consumer_mock):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[])
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        props = {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+        image = _domain_fixture(
+            UUID2, name='image-2', owner=TENANT2,
+            container_format='luks', disk_format='gpt',
+            checksum='ca425b88f047ce8ec45ee90e813ada91',
+            os_hash_algo=FAKEHASHALGO, os_hash_value=MULTIHASH1,
+            created_at=DATETIME, updated_at=DATETIME, size=1024,
+            virtual_size=3072, extra_properties=props)
+        add_consumer_mock.side_effect = castellan_exception.KeyManagerError
+        self.assertRaises(webob.exc.HTTPServerError,
+                          self.controller._register_as_secret_consumer,
+                          request.context, image)
+
+    @ddt.data(
+        # NOTE(mhen): `cinder_encryption_*` variants are deprecated.
+        lambda fake_encryption_key: {
+            'cinder_encryption_key_id': fake_encryption_key,
+            'cinder_encryption_key_deletion_policy': 'on_image_deletion',
+        },
+        lambda fake_encryption_key: {
+            'os_encrypt_key_id': fake_encryption_key,
+            'os_encrypt_key_deletion_policy': 'on_image_deletion',
+            'os_encrypt_format': ENCRYPT_FORMAT,
+        }
+    )
+    def test_unregister_secret_consumer(self, gen_extra_props):
+        request = unit_test_utils.get_fake_request()
+        fake_secret_object = mock.Mock(consumers=[
+            {
+                'service': 'glance',
+                'resource_type': 'image',
+                'resource_id': UUID2
+            }]
+        )
+        fake_encryption_key = self.controller._key_manager.store(
+            request.context, fake_secret_object)
+        props = gen_extra_props(fake_encryption_key)
+        image = _domain_fixture(
+            UUID2, name='image-2', owner=TENANT2,
+            container_format='luks', disk_format='gpt',
+            checksum='ca425b88f047ce8ec45ee90e813ada91',
+            os_hash_algo=FAKEHASHALGO, os_hash_value=MULTIHASH1,
+            created_at=DATETIME, updated_at=DATETIME, size=1024,
+            virtual_size=3072, extra_properties=props)
+        self.controller._unregister_as_secret_consumer(request.context, image)
+        self.assertEqual(0, len(fake_secret_object.consumers))
+
 
 class TestImagesControllerPolicies(base.IsolatedUnitTest):
 
@@ -4736,6 +5470,19 @@ class TestImagesDeserializer(test_utils.BaseTestCase):
             webob.exc.HTTPBadRequest,
             'os_hash.* is a required property',
             self.deserializer.update, request)
+
+    def test_update_rejects_encryption_properties(self):
+        changes = [
+            {'op': 'add', 'path': '/os_encrypt_key_id', 'value': 'changed'},
+            {'op': 'add', 'path': '/os_encrypt_key_deletion_policy',
+             'value': 'changed'},
+            {'op': 'add', 'path': '/os_encrypt_format', 'value': 'changed'},
+        ]
+        for change in changes:
+            request = self._get_fake_patch_request()
+            request.body = jsonutils.dump_as_bytes([change])
+            self.assertRaises(webob.exc.HTTPForbidden,
+                              self.deserializer.update, request)
 
     def test_update(self):
         request = self._get_fake_patch_request()
@@ -6432,7 +7179,7 @@ class TestImageSchemaFormatConfiguration(test_utils.BaseTestCase):
     def test_default_container_formats(self):
         schema = glance.api.v2.images.get_schema()
         expected = [None, 'ami', 'ari', 'aki', 'bare', 'ovf', 'ova', 'docker',
-                    'compressed']
+                    'compressed', 'luks']
         actual = schema.properties['container_format']['enum']
         self.assertEqual(expected, actual)
 
