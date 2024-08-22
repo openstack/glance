@@ -1,0 +1,23 @@
+---
+upgrade:
+  - |
+    Database migration for existing encrypted images.
+    This will update Glance database entries for any existing encrypted images
+    which were created by Cinder. Those images used Cinder-specific attributes
+    which are now replaced by new standardized image encryption properties.
+
+    The following changes are applied to the applicable database entries:
+
+    * Images possessing a ``cinder_encryption_key_id`` property receive a new
+      property called ``os_encrypt_format`` with its value set to ``LUKSv1``
+      unless an ``os_encrypt_format`` property already exists on the image.
+    * Images possessing a ``cinder_encryption_key_id`` property and
+      disk_format 'raw' will have their container_format updated to ``luks``.
+    * Image property ``cinder_encryption_key_id`` is renamed to
+      ``os_encrypt_key_id``.
+    * Image property ``cinder_encryption_key_deletion_policy`` is renamed to
+      ``os_encrypt_key_deletion_policy``.
+
+    This is a one-way migration of legacy cinder-created images that aligns
+    them to the new image encryption standardization which introduces
+    interoperable format and property specifications.
