@@ -215,11 +215,34 @@ class ResponseSerializer(wsgi.JSONResponseSerializer):
 
 _USAGE_SCHEMA = {
     'usage': {
-        'type': 'array',
-        'items': {
-            'type': 'object',
-            'additionalProperties': True,
-            'validation_data': {
+        'type': 'object',
+        'additionalProperties': False,
+        'properties': {
+            'image_size_total': {
+                'type': 'object',
+                'additionalProperties': False,
+                'properties': {
+                    'usage': {'type': 'integer'},
+                    'limit': {'type': 'integer'},
+                },
+            },
+            'image_count_total': {
+                'type': 'object',
+                'additionalProperties': False,
+                'properties': {
+                    'usage': {'type': 'integer'},
+                    'limit': {'type': 'integer'},
+                },
+            },
+            'image_stage_total': {
+                'type': 'object',
+                'additionalProperties': False,
+                'properties': {
+                    'usage': {'type': 'integer'},
+                    'limit': {'type': 'integer'},
+                },
+            },
+            'image_count_uploading': {
                 'type': 'object',
                 'additionalProperties': False,
                 'properties': {
