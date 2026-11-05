@@ -4045,6 +4045,120 @@ class TestKeystoneQuotas(functional.SynchronousAPIBase):
         self._create_and_stage(
             data_iter=test_utils.FakeData(6 * units.Mi))
 
+    def test_web_download_with_known_size(self):
+        self.set_limit({'image_size_total': 5,
+                        'image_stage_total': 1,
+                        'image_count_total': 10,
+                        'image_count_uploading': 10})
+        self.config(allowed_hosts=['127.0.0.1'],
+                    group='import_filtering_opts')
+        self.config(allowed_ports=[], group='import_filtering_opts')
+        tasks_store_dir = self.useFixture(fixtures.TempDir()).path
+        self.config(filesystem_store_datadir=tasks_store_dir,
+                    group='os_glance_tasks_store')
+        self.start_server()
+
+        class KnownSizeImageHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                image_data = b'A' * units.Mi
+                self.send_response(http.OK)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(len(image_data)))
+                self.end_headers()
+                try:
+                    self.wfile.write(image_data)
+                except BrokenPipeError:
+                    pass
+
+            def log_message(self, *args, **kwargs):
+                pass
+
+        server = HTTPServer(('127.0.0.1', 0), KnownSizeImageHandler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.daemon = True
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        image_id = self._create().json['id']
+        req = self._import_web_download(
+            image_id, ['store1'],
+            'http://127.0.0.1:%s/image' % server.server_address[1])
+        self.assertEqual(202, req.status_code)
+        self._wait_for_import(image_id)
+
+        self.set_limit({'image_size_total': 5,
+                        'image_stage_total': 0,
+                        'image_count_total': 10,
+                        'image_count_uploading': 10})
+        image_id = self._create().json['id']
+        req = self._import_web_download(
+            image_id, ['store1'],
+            'http://127.0.0.1:%s/image' % server.server_address[1])
+        self.assertEqual(202, req.status_code)
+
+        task = self._wait_for_task_failure(image_id)
+        self.assertEqual('failure', task['status'])
+        self.assertIn('image_stage_total is over limit', task['message'])
+        image = self._wait_for_import_lock_clear(image_id)
+        self.assertEqual('queued', image['status'])
+        self.assertEqual([], os.listdir(tasks_store_dir))
+
+    def test_web_download_with_unknown_size(self):
+        self.set_limit({'image_size_total': 5,
+                        'image_stage_total': 1,
+                        'image_count_total': 10,
+                        'image_count_uploading': 10})
+        self.config(allowed_hosts=['127.0.0.1'],
+                    group='import_filtering_opts')
+        self.config(allowed_ports=[], group='import_filtering_opts')
+        tasks_store_dir = self.useFixture(fixtures.TempDir()).path
+        self.config(filesystem_store_datadir=tasks_store_dir,
+                    group='os_glance_tasks_store')
+        self.start_server()
+
+        class UnknownSizeImageHandler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                image_data = b'A' * units.Mi
+                self.send_response(http.OK)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.end_headers()
+                self.wfile.write(image_data)
+
+            def log_message(self, *args, **kwargs):
+                pass
+
+        server = HTTPServer(('127.0.0.1', 0), UnknownSizeImageHandler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.daemon = True
+        thread.start()
+        self.addCleanup(server.shutdown)
+        self.addCleanup(server.server_close)
+
+        image_id = self._create().json['id']
+        req = self._import_web_download(
+            image_id, ['store1'],
+            'http://127.0.0.1:%s/image' % server.server_address[1])
+        self.assertEqual(202, req.status_code)
+        self._wait_for_import(image_id)
+
+        self.set_limit({'image_size_total': 5,
+                        'image_stage_total': 0,
+                        'image_count_total': 10,
+                        'image_count_uploading': 10})
+        image_id = self._create().json['id']
+        req = self._import_web_download(
+            image_id, ['store1'],
+            'http://127.0.0.1:%s/image' % server.server_address[1])
+        self.assertEqual(202, req.status_code)
+
+        task = self._wait_for_task_failure(image_id)
+        self.assertEqual('failure', task['status'])
+        self.assertIn('image_stage_total is over limit', task['message'])
+        image = self._wait_for_import_lock_clear(image_id)
+        self.assertEqual('queued', image['status'])
+        self.assertEqual([], os.listdir(tasks_store_dir))
+
     def test_stage_with_known_size(self):
         # Set a stage quota of 5MiB and provide known 3MiB stage sizes.
         self.set_limit({'image_size_total': 15,

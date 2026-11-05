@@ -457,6 +457,11 @@ class CooperativeReader(object):
     def __iter__(self):
         return cooperative_iter(self.fd.__iter__())
 
+    def close(self):
+        close = getattr(self.fd, 'close', None)
+        if close:
+            close()
+
 
 class LimitingReader(object):
     """
@@ -489,6 +494,11 @@ class LimitingReader(object):
         if self.bytes_read > self.limit:
             raise self.exception_class()
         return result
+
+    def close(self):
+        close = getattr(self.data, 'close', None)
+        if close:
+            close()
 
 
 def wrap_data_for_store_upload(data, size_cap=None):

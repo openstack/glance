@@ -118,6 +118,20 @@ class TestTaskExecutor(test_utils.BaseTestCase):
         self.assertEqual('failure', self.task.status)
         self.task_repo.save.assert_called_with(self.task)
 
+    def test_task_fail_limit_exceeded_message(self):
+        quota_error = glance.common.exception.LimitExceeded(
+            body='image_stage_total is over limit')
+        with mock.patch.object(engines, 'load') as load_mock:
+            engine = mock.Mock()
+            load_mock.return_value = engine
+            engine.run.side_effect = quota_error
+            self.task_repo.get.return_value = self.task
+            self.executor.begin_processing(self.task.task_id)
+
+        self.assertEqual('failure', self.task.status)
+        self.assertIn('image_stage_total is over limit', self.task.message)
+        self.task_repo.save.assert_called_with(self.task)
+
     def test_task_init_fail(self):
         with mock.patch.object(self.executor, '_get_flow') as get_flow_mock:
             get_flow_mock.side_effect = RuntimeError('db locked')
