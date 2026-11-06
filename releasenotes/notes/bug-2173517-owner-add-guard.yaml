@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Bug 2173517_: Fixed the image update API so a non-admin user cannot
+    change an image's ``owner`` with a JSON-PATCH ``add`` operation. The
+    ``add`` operation now requires the same administrator privilege as the
+    ``replace`` operation.
+
+    .. _2173517: https://bugs.launchpad.net/glance/+bug/2173517
