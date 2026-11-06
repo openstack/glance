@@ -1803,6 +1803,16 @@ class TestImagesController(base.IsolatedUnitTest):
         self.assertEqual('golden', output.extra_properties['snitch'])
         self.assertNotEqual(output.created_at, output.updated_at)
 
+    def test_update_add_owner_non_admin(self):
+        request = unit_test_utils.get_fake_request()
+        request.context.is_admin = False
+        changes = [
+            {'op': 'add', 'path': ['owner'], 'value': TENANT3},
+        ]
+        self.assertRaises(webob.exc.HTTPForbidden,
+                          self.controller.update, request,
+                          UUID1, changes)
+
     def test_update_add_too_many_properties(self):
         self.config(image_property_quota=1)
         request = unit_test_utils.get_fake_request()
