@@ -685,6 +685,9 @@ class ImagesController(object):
         if path_root == 'locations':
             api_pol.update_locations()
             self._do_add_locations(image, path[1], value, req.context)
+        elif path_root == 'owner' and not req.context.is_admin:
+            msg = _("Owner can't be updated by non admin.")
+            raise webob.exc.HTTPForbidden(msg)
         else:
             api_pol.update_property(path_root, value)
             if ((hasattr(image, path_root) or
