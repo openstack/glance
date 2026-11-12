@@ -65,6 +65,15 @@ Notification Types
 
   Emitted upon completion of an image being sent to a consumer.
 
+* ``image.temp_url``
+
+  Emitted when Glance gives a temporary URL to read image data from a
+  store. The URL itself is not part of the notification. It records a URL
+  given, not a download completed: data downloaded through a temporary URL
+  never goes through Glance, so it produces no ``image.send``. A consumer
+  that gets a URL, fails to use it and falls back to the image data API
+  produces both notifications.
+
 * ``image.update``
 
   Emitted when an image record is updated in Glance.
@@ -226,6 +235,23 @@ Payload
     The receiver's IP address to which the image was sent (string)
   bytes_sent
     The number of bytes actually sent
+
+* image.temp_url
+
+  The payload for INFO events contains the following:
+
+  image_id
+    ID of the image (UUID)
+  owner_id
+    Tenant or User ID that owns this image (string)
+  store_id
+    ID of the store the URL reads from (string)
+  expires_at
+    ISO 8601 UTC date and time after which the URL stops working (string)
+  receiver_tenant_id
+    Tenant ID of the account the URL was given to (string)
+  receiver_user_id
+    User ID of the account the URL was given to (string)
 
 * image.create
 

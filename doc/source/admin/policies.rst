@@ -66,6 +66,18 @@ The actions that may have a rule enforced on them are:
   downloading images. By default, anyone who can download images can also
   use store preference. Deployers can restrict this policy if needed.
 
+* ``generate_image_temp_url`` - Get a temporary URL to read image data
+  straight from a specific store
+
+  * ``GET /v2/stores/<STORE_ID>/<IMAGE_ID>/tempurl``
+
+  Anyone holding the URL can read the image data until it expires, without
+  any credential. By default this policy is given to the ``service`` role
+  and to admins (``rule:service_api``). It is evaluated with the roles of
+  both the user token and the ``X-Service-Token``, so a service can get
+  URLs for its users' images. The user token must also pass
+  ``download_image`` and ``download_from_store``.
+
 * ``upload_image`` - Upload binary image data
 
   * ``POST /v1/images``

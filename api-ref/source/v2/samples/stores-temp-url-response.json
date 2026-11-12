@@ -1,0 +1,6 @@
+{
+    "image_id": "1bea47ed-f6a9-463b-b423-14b9cca9ad27",
+    "store_id": "fast",
+    "temp_url": "https://s3.example.com/glance/1bea47ed-f6a9-463b-b423-14b9cca9ad27?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAEXAMPLE%2F20261022%2Fregion1%2Fs3%2Faws4_request&X-Amz-Date=20261022T120000Z&X-Amz-Expires=300&X-Amz-SignedHeaders=host&X-Amz-Signature=5f6e7d8c9b0a",
+    "expires_at": "2026-10-22T12:05:00Z"
+}

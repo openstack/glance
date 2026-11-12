@@ -262,6 +262,8 @@ class InfoController(object):
                 store['properties'] = store_mapper.get(store_type)(
                     store_detail)
                 store['weight'] = getattr(CONF, store['id']).weight
+                store['temp_url_enabled'] = store_detail.is_capable(
+                    store_capabilities.BitMasks.TEMP_URL)
 
             self._report_ranged_reads(stores, store_details)
 

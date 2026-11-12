@@ -1,0 +1,29 @@
+---
+features:
+  - |
+    Added the ``GET /v2/stores/{store_id}/{image_id}/tempurl`` API. It
+    returns a temporary URL that reads the data of an image straight from
+    one of its stores, so that a consumer such as Nova can download the
+    image without streaming it through the Image service. It needs
+    multiple stores (``enabled_backends``) and a store driver that gives
+    temporary URLs: the S3 store does, once
+    ``s3_store_temp_url_enabled`` is set in its section. Store discovery
+    reports ``temp_url_enabled`` for each store, and every URL given is
+    sent as an ``image.temp_url`` notification, without the URL itself.
+upgrade:
+  - |
+    Glance now requires ``glance-store`` 5.8.0 or later.
+security:
+  - |
+    A temporary URL gives the image data to anyone holding it until it
+    expires. The new ``generate_image_temp_url`` policy defaults to
+    ``rule:service_api`` and is evaluated with the roles of both the user
+    token and the ``X-Service-Token``, so a service can get URLs for its
+    users' images. The user token must also pass ``download_image`` and
+    ``download_from_store``.
+    The response is sent with ``Cache-Control: no-store``.
+other:
+  - |
+    Image data downloaded through a temporary URL does not go through the
+    Image service, so it produces no ``image.send`` notification and does
+    not use the image cache.

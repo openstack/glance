@@ -212,6 +212,31 @@ class TestStoreMultiBackends(utils.BaseTestCase):
         self.assertRaises(cursive_exception.SignatureVerificationError,
                           image.set_data, 'YYYY', 4, backend='ceph1')
 
+    def _temp_url_image(self, store_api):
+        locations = [{'url': 's3+https://s3-region1.com/glance/%s' % UUID2,
+                      'metadata': {'store': 's3region1'}, 'status': 'active'},
+                     {'url': 's3+https://s3-region2.com/glance/%s' % UUID2,
+                      'metadata': {'store': 's3region2'}, 'status': 'active'}]
+        context = glance.context.RequestContext(user_id=USER1)
+        image_stub = ImageStub(UUID2, status='active', locations=locations)
+        return glance.location.ImageProxy(image_stub, context, store_api,
+                                          self.store_utils)
+
+    def test_image_get_temp_url(self):
+        store_api = mock.MagicMock()
+        image = self._temp_url_image(store_api)
+        self.assertEqual(store_api.get_temp_url.return_value,
+                         image.get_temp_url('s3region2'))
+        store_api.get_temp_url.assert_called_once_with(
+            's3+https://s3-region2.com/glance/%s' % UUID2,
+            's3region2', context=image.context)
+
+    def test_image_get_temp_url_not_in_store(self):
+        store_api = mock.MagicMock()
+        image = self._temp_url_image(store_api)
+        self.assertRaises(exception.NotFound, image.get_temp_url, 's3region3')
+        store_api.get_temp_url.assert_not_called()
+
 
 class TestStoreImage(utils.BaseTestCase):
     def setUp(self):

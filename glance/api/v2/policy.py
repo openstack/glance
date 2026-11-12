@@ -13,6 +13,8 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import copy
+
 from oslo_config import cfg
 from oslo_log import log as logging
 import webob.exc
@@ -287,6 +289,18 @@ class ImageAPIPolicy(APIPolicyBase):
 
     def download_from_store(self):
         self._enforce('download_from_store')
+
+    def generate_temp_url(self):
+        # The service role may come from X-Service-Token, so this rule sees
+        # the roles of both tokens. Visibility is checked with the primary
+        # token only, by download_image and download_from_store.
+        context = copy.copy(self._context)
+        context.roles = list(set(context.roles + context.service_roles))
+        try:
+            self.enforcer.enforce(context, 'generate_image_temp_url',
+                                  self._target)
+        except exception.Forbidden as e:
+            raise webob.exc.HTTPForbidden(explanation=str(e))
 
     def modify_image(self):
         self._enforce('modify_image')

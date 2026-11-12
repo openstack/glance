@@ -66,6 +66,9 @@ stores-detail:
         preference.
     ``properties``
         Contains store specific properties
+    ``temp_url_enabled``
+        Whether the store gives temporary URLs to read image data from it.
+        (See :ref:`image-temp-url`.)
   in: body
   required: true
   type: array

@@ -365,6 +365,22 @@ class APIImagePolicy(APIPolicyBase):
                                                       'download_from_store',
                                                       mock.ANY)
 
+    def test_generate_temp_url(self):
+        self.context.roles = ['member']
+        self.context.service_roles = ['service']
+        self.policy.generate_temp_url()
+        self.enforcer.enforce.assert_called_once_with(
+            mock.ANY, 'generate_image_temp_url', mock.ANY)
+        checked = self.enforcer.enforce.call_args[0][0]
+        self.assertEqual(['member', 'service'], sorted(checked.roles))
+        # The request context itself is left untouched.
+        self.assertEqual(['member'], self.context.roles)
+
+    def test_generate_temp_url_forbidden(self):
+        self.enforcer.enforce.side_effect = exception.Forbidden
+        self.assertRaises(webob.exc.HTTPForbidden,
+                          self.policy.generate_temp_url)
+
     def test_modify_image(self):
         self.policy.modify_image()
         self.enforcer.enforce.assert_called_once_with(self.context,

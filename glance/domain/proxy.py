@@ -211,6 +211,9 @@ class Image(object):
     def get_data(self, *args, **kwargs):
         return self.base.get_data(*args, **kwargs)
 
+    def get_temp_url(self, store_id):
+        return self.base.get_temp_url(store_id)
+
 
 class ImageMember(object):
     def __init__(self, base):
