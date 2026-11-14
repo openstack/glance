@@ -66,8 +66,6 @@ correctly.
 
 - ``filesystem_store_datadir`` This is used if using the filesystem
   store, points to where the data is kept.
-- ``filesystem_store_datadirs`` This is used to point to multiple
-  filesystem stores.
 
 Controlling the Growth of the Image Cache
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

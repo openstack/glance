@@ -325,8 +325,7 @@ class _ImportToStore(task.Task):
         #
         # image_path = os.path.join(base_path, image_id)
         #
-        # if (base_path == CONF.glance_store.filesystem_store_datadir or
-        #      base_path in CONF.glance_store.filesystem_store_datadirs):
+        # if base_path == CONF.glance_store.filesystem_store_datadir:
         #     os.rename(file_path, image_path)
         #
         # image_import.set_image_data(image, image_path, None)
