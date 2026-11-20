@@ -26,6 +26,7 @@ Version History
 
 **2026.1 (Hibiscus) changes**
 
+- version 2.19 is CURRENT
 - version 2.18 is CURRENT
 - version 2.17 is SUPPORTED
 - version 2.16 is SUPPORTED

@@ -1,7 +1,8 @@
 ---
 features:
   - |
-    Added the ``GET /v2/stores/{store_id}/{image_id}/tempurl`` API. It
+    Image API version 2.19 adds the
+    ``GET /v2/stores/{store_id}/{image_id}/tempurl`` API. It
     returns a temporary URL that reads the data of an image straight from
     one of its stores, so that a consumer such as Nova can download the
     image without streaming it through the Image service. It needs

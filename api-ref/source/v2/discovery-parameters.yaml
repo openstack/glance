@@ -68,7 +68,7 @@ stores-detail:
         Contains store specific properties
     ``temp_url_enabled``
         Whether the store gives temporary URLs to read image data from it.
-        (See :ref:`image-temp-url`.)
+        (See :ref:`image-temp-url`.) *(Since Image API v2.19)*
   in: body
   required: true
   type: array

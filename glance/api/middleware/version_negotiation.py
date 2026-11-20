@@ -88,6 +88,7 @@ class VersionNegotiationFilter(wsgi.Middleware):
             allowed_versions['v2.18'] = 2
         allowed_versions['v2.15'] = 2
         if CONF.enabled_backends:
+            allowed_versions['v2.19'] = 2
             allowed_versions['v2.8'] = 2
             allowed_versions['v2.10'] = 2
             allowed_versions['v2.11'] = 2

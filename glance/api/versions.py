@@ -80,9 +80,15 @@ class Controller(object):
         # api-ref is also updated to reflect an accurate version history
         # and sample /versions response
         version_objs = []
+        if CONF.enabled_backends:
+            version_objs.extend([
+                build_version_object('2.19', 'v2', 'CURRENT'),
+            ])
         if CONF.image_cache_dir:
             version_objs.extend([
-                build_version_object('2.18', 'v2', 'CURRENT'),
+                build_version_object(
+                    '2.18', 'v2',
+                    'SUPPORTED' if CONF.enabled_backends else 'CURRENT'),
                 build_version_object('2.17', 'v2', 'SUPPORTED'),
                 build_version_object('2.16', 'v2', 'SUPPORTED'),
                 build_version_object('2.15', 'v2', 'SUPPORTED'),
@@ -107,7 +113,9 @@ class Controller(object):
             ])
         if not CONF.image_cache_dir:
             version_objs.extend([
-                build_version_object('2.17', 'v2', 'CURRENT'),
+                build_version_object(
+                    '2.17', 'v2',
+                    'SUPPORTED' if CONF.enabled_backends else 'CURRENT'),
             ])
         version_objs.extend([
             build_version_object('2.7', 'v2', 'SUPPORTED'),

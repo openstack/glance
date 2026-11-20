@@ -100,6 +100,12 @@ def get_versions_list(url, enabled_backends=False,
     if enabled_backends:
         image_versions = [
             {
+                'id': 'v2.19',
+                'status': 'CURRENT',
+                'links': [{'rel': 'self',
+                           'href': '%s/v2/' % url}],
+            },
+            {
                 'id': 'v2.15',
                 'status': 'SUPPORTED',
                 'links': [{'rel': 'self',
@@ -142,36 +148,56 @@ def get_versions_list(url, enabled_backends=False,
                            'href': '%s/v2/' % url}],
             }
         ] + image_versions[2:]
+        for version in image_versions:
+            if version['id'] == 'v2.17':
+                version['status'] = 'SUPPORTED'
 
     if enabled_cache:
-        image_versions = [
-            version for version in image_versions
-            if version['id'] != 'v2.17'
+        cache_versions = [
+            {
+                'id': 'v2.18',
+                'status': 'SUPPORTED' if enabled_backends else 'CURRENT',
+                'links': [{'rel': 'self',
+                           'href': '%s/v2/' % url}],
+            },
+            {
+                'id': 'v2.17',
+                'status': 'SUPPORTED',
+                'links': [{'rel': 'self',
+                           'href': '%s/v2/' % url}],
+            },
+            {
+                'id': 'v2.16',
+                'status': 'SUPPORTED',
+                'links': [{'rel': 'self',
+                           'href': '%s/v2/' % url}],
+            },
+            {
+                'id': 'v2.15',
+                'status': 'SUPPORTED',
+                'links': [{'rel': 'self',
+                           'href': '%s/v2/' % url}],
+            },
+            {
+                'id': 'v2.14',
+                'status': 'SUPPORTED',
+                'links': [{'rel': 'self',
+                           'href': '%s/v2/' % url}],
+            },
         ]
-        image_versions.insert(1, {
-            'id': 'v2.14',
-            'status': 'SUPPORTED',
-            'links': [{'rel': 'self',
-                       'href': '%s/v2/' % url}],
-        })
-        image_versions.insert(0, {
-            'id': 'v2.16',
-            'status': 'SUPPORTED',
-            'links': [{'rel': 'self',
-                       'href': '%s/v2/' % url}],
-        })
-        image_versions.insert(0, {
-            'id': 'v2.18',
-            'status': 'CURRENT',
-            'links': [{'rel': 'self',
-                       'href': '%s/v2/' % url}],
-        })
-        image_versions.insert(1, {
-            'id': 'v2.17',
-            'status': 'SUPPORTED',
-            'links': [{'rel': 'self',
-                       'href': '%s/v2/' % url}],
-        })
+        excluded_ids = {'v2.15', 'v2.17'}
+        if enabled_backends:
+            excluded_ids.add('v2.19')
+            cache_versions.insert(0, {
+                'id': 'v2.19',
+                'status': 'CURRENT',
+                'links': [{'rel': 'self',
+                           'href': '%s/v2/' % url}],
+            })
+        image_versions = cache_versions + [
+            version for version in image_versions
+            if version['id'] not in excluded_ids
+        ]
 
     return image_versions
 
@@ -418,14 +444,20 @@ class VersionNegotiationTest(base.IsolatedUnitTest):
         self.middleware.process_request(request)
         self.assertEqual('/v2/images', request.path_info)
 
-    # version 2.19 does not exist
+    # version 2.19 exists only when multiple stores are enabled
     def test_request_url_v2_19_default_unsupported(self):
         request = webob.Request.blank('/v2.19/images')
         resp = self.middleware.process_request(request)
         self.assertIsInstance(resp, versions.Controller)
 
-    def test_request_url_v2_19_enabled_unsupported(self):
+    def test_request_url_v2_19_enabled_supported(self):
         self.config(enabled_backends='slow:one,fast:two')
+        request = webob.Request.blank('/v2.19/images')
+        self.middleware.process_request(request)
+        self.assertEqual('/v2/images', request.path_info)
+
+    def test_request_url_v2_19_enabled_unsupported_without_backends(self):
+        self.config(image_cache_dir='/tmp/cache')
         request = webob.Request.blank('/v2.19/images')
         resp = self.middleware.process_request(request)
         self.assertIsInstance(resp, versions.Controller)

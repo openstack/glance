@@ -36,6 +36,8 @@ Get a temporary URL for image data
 
 .. rest_method::  GET /v2/stores/{store_id}/{image_id}/tempurl
 
+*(Since Image API v2.19)*
+
 Returns a URL that reads the data of an image straight from one of its
 stores, without going through the Image service and without any other
 credential, until it expires.
