@@ -31,10 +31,12 @@ CONF = cfg.CONF
 
 class _WebDownload(base_download.BaseDownload):
 
-    def __init__(self, task_id, task_type, uri, action_wrapper, stores):
+    def __init__(self, context, task_id, task_type, uri, action_wrapper,
+                 stores):
         self.uri = uri
-        super(_WebDownload, self).__init__(task_id, task_type, action_wrapper,
-                                           stores, 'WebDownload')
+        super(_WebDownload, self).__init__(context, task_id, task_type,
+                                           action_wrapper, stores,
+                                           'WebDownload')
 
     def execute(self):
         """Create temp file into store and return path to it
@@ -55,8 +57,18 @@ class _WebDownload(base_download.BaseDownload):
                           {"error": e,
                            "task_id": self.task_id})
 
+        if size:
+            try:
+                self._enforce_stage_quota(size)
+            except exception.LimitExceeded:
+                data.close()
+                raise
+
         self._path, bytes_written = self.store.add(self.image_id, data,
                                                    size)[0:2]
+
+        if not size:
+            self._enforce_stage_quota(bytes_written)
 
         if bytes_written != size and size != 0:
             msg = (_("Task %(task_id)s failed because downloaded data "
@@ -74,10 +86,12 @@ def get_flow(**kwargs):
 
     :param task_id: Task ID.
     :param task_type: Type of the task.
+    :param context: Request context.
     :param image_repo: Image repository used.
     :param uri: URI the image data is downloaded from.
     :param action_wrapper: An api_image_import.ActionWrapper.
     """
+    context = kwargs.get('context')
     task_id = kwargs.get('task_id')
     task_type = kwargs.get('task_type')
     uri = kwargs.get('import_req')['method'].get('uri')
@@ -85,5 +99,6 @@ def get_flow(**kwargs):
     stores = kwargs.get('backend', [None])
 
     return lf.Flow(task_type).add(
-        _WebDownload(task_id, task_type, uri, action_wrapper, stores),
+        _WebDownload(context, task_id, task_type, uri, action_wrapper,
+                     stores),
     )

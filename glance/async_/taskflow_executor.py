@@ -204,6 +204,8 @@ class TaskExecutor(glance.async_.TaskExecutor):
                 max_workers=CONF.taskflow_executor.max_workers)
             with llistener.DynamicLoggingListener(engine, log=LOG):
                 engine.run()
+        except exception.LimitExceeded as exc:
+            self._fail_task(task, str(exc))
         except exception.UploadException as exc:
             self._fail_task(task, str(exc))
         except Exception as exc:

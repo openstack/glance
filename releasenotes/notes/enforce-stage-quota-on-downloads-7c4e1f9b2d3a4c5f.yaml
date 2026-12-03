@@ -1,0 +1,9 @@
+---
+fixes:
+  - |
+    Bug 2172285_: Glance now enforces the ``image_stage_total`` limit for the
+    ``web-download`` and ``glance-download`` import methods. Known remote
+    image sizes are checked before data is staged; unknown sizes are checked
+    after the write, and staged data is removed when the limit is exceeded.
+
+    .. _2172285: https://bugs.launchpad.net/glance/+bug/2172285

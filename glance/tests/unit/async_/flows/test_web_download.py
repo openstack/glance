@@ -17,12 +17,14 @@ from unittest import mock
 
 from glance_store._drivers import filesystem
 from oslo_config import cfg
+from oslo_utils import units
 
 from glance.async_.flows._internal_plugins import web_download
 from glance.async_.flows import api_image_import
 import glance.common.exception
 import glance.common.scripts.utils as script_utils
 from glance.common import utils as common_utils
+import glance.context
 from glance import domain
 import glance.tests.utils as test_utils
 
@@ -56,6 +58,8 @@ class TestWebDownloadTask(test_utils.BaseTestCase):
         self.task_type = 'import'
         request_id = 'fake_request_id'
         user_id = 'fake_user'
+        self.context = glance.context.RequestContext(project_id=TENANT1,
+                                                     auth_token='token')
         self.task = self.task_factory.new_task(self.task_type, TENANT1,
                                                self.image_id, user_id,
                                                request_id,
@@ -66,8 +70,8 @@ class TestWebDownloadTask(test_utils.BaseTestCase):
         self.action_wrapper = api_image_import.ImportActionWrapper(
             self.image_repo, self.image_id, self.task_id)
         self.web_download_task = web_download._WebDownload(
-            self.task.task_id, self.task_type, self.uri, self.action_wrapper,
-            ['foo'])
+            self.context, self.task.task_id, self.task_type, self.uri,
+            self.action_wrapper, ['foo'])
         self.image_repo.get.return_value = mock.MagicMock(
             extra_properties={'os_glance_import_task': self.task_id})
 
@@ -118,6 +122,78 @@ class TestWebDownloadTask(test_utils.BaseTestCase):
             self.assertRaises(
                 glance.common.exception.ImportTaskError,
                 self.web_download_task.execute)
+
+    @mock.patch('glance.quota.keystone.enforce_image_staging_total')
+    @mock.patch.object(filesystem.Store, 'add')
+    def test_web_download_enforces_stage_quota_before_write(
+            self, mock_add, mock_enforce_quota):
+        image_size = 2 * units.Mi
+        with mock.patch.object(script_utils,
+                               'get_image_data_iter') as mock_iter:
+            data_mock = mock.MagicMock()
+            mock_iter.return_value = (data_mock, image_size)
+            mock_add.return_value = ["path", image_size]
+
+            self.assertEqual(self.web_download_task.execute(), "path")
+
+            mock_enforce_quota.assert_called_once_with(
+                self.context, self.context.owner, delta=2)
+            mock_add.assert_called_once_with(
+                self.image_id, data_mock, image_size)
+
+    @mock.patch('glance.quota.keystone.enforce_image_staging_total')
+    @mock.patch.object(filesystem.Store, 'add')
+    def test_web_download_rejects_known_size_over_stage_quota(
+            self, mock_add, mock_enforce_quota):
+        mock_enforce_quota.side_effect = glance.common.exception.LimitExceeded
+        with mock.patch.object(script_utils,
+                               'get_image_data_iter') as mock_iter:
+            mock_iter.return_value = (mock.MagicMock(), 2 * units.Mi)
+
+            self.assertRaises(glance.common.exception.LimitExceeded,
+                              self.web_download_task.execute)
+
+            mock_add.assert_not_called()
+
+    @mock.patch('glance.quota.keystone.enforce_image_staging_total')
+    @mock.patch.object(filesystem.Store, 'add')
+    def test_web_download_checks_unknown_size_after_write(
+            self, mock_add, mock_enforce_quota):
+        bytes_written = 3 * units.Mi
+        with mock.patch.object(script_utils,
+                               'get_image_data_iter') as mock_iter:
+            mock_iter.return_value = (mock.MagicMock(), 0)
+            mock_add.return_value = ["path", bytes_written]
+
+            self.assertEqual(self.web_download_task.execute(), "path")
+
+            mock_enforce_quota.assert_called_once_with(
+                self.context, self.context.owner, delta=3)
+            mock_add.assert_called_once()
+
+    @mock.patch('glance.quota.keystone.enforce_image_staging_total')
+    @mock.patch.object(filesystem.Store, 'add')
+    def test_web_download_rejects_unknown_size_over_stage_quota(
+            self, mock_add, mock_enforce_quota):
+        mock_enforce_quota.side_effect = glance.common.exception.LimitExceeded
+        with mock.patch.object(script_utils,
+                               'get_image_data_iter') as mock_iter:
+            mock_iter.return_value = (mock.MagicMock(), 0)
+            mock_add.return_value = ["path", 3 * units.Mi]
+
+            self.assertRaises(glance.common.exception.LimitExceeded,
+                              self.web_download_task.execute)
+
+            mock_add.assert_called_once()
+            self.assertEqual("path", self.web_download_task._path)
+
+            with mock.patch(
+                    'glance.async_.flows._internal_plugins.'
+                    'base_download.store_api') as mock_store_api:
+                self.web_download_task.revert(None)
+
+            mock_store_api.delete_from_backend.assert_called_once_with(
+                "path")
 
     def test_web_download_failed(self):
         with mock.patch.object(script_utils,

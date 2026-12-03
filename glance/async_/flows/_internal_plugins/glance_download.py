@@ -37,13 +37,12 @@ class _DownloadGlanceImage(base_download.BaseDownload):
 
     def __init__(self, context, task_id, task_type, action_wrapper, stores,
                  glance_region, glance_image_id, glance_service_interface):
-        self.context = context
         self.glance_region = glance_region
         self.glance_image_id = glance_image_id
         self.glance_service_interface = glance_service_interface
         super(_DownloadGlanceImage,
-              self).__init__(task_id, task_type, action_wrapper, stores,
-                             'GlanceDownload')
+              self).__init__(context, task_id, task_type, action_wrapper,
+                             stores, 'GlanceDownload')
 
     def execute(self, image_size):
         """Create temp file into store and return path to it
@@ -80,6 +79,8 @@ class _DownloadGlanceImage(base_download.BaseDownload):
         # declared on the earlier, independent metadata call.
         limited_data = common_utils.LimitingReader(
             common_utils.CooperativeReader(data), CONF.image_size_cap)
+
+        self._enforce_stage_quota(image_size)
 
         self._path, bytes_written = self.store.add(
             self.image_id, limited_data, 0)[0:2]

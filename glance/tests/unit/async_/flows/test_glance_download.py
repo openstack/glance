@@ -182,6 +182,58 @@ class TestGlanceDownloadTask(test_utils.BaseTestCase):
                 headers={'X-Auth-Token': self.context.auth_token})
         mock_gge.assert_called_once_with(self.context, 'RegionTwo', 'public')
 
+    @mock.patch('glance.quota.keystone.enforce_image_staging_total')
+    @mock.patch('glance.common.utils.socket.getaddrinfo')
+    @mock.patch.object(filesystem.Store, 'add')
+    @mock.patch('glance.async_.utils.get_glance_endpoint')
+    def test_glance_download_enforces_stage_quota_before_write(
+            self, mock_gge, mock_add, mock_getaddrinfo, mock_enforce_quota):
+        image_size = 2 * units.Mi
+        mock_getaddrinfo.return_value = [
+            ('', '', '', '', ('93.184.216.34', 80))]
+        mock_gge.return_value = 'https://other.cloud.foo/image'
+        glance_download_task = glance_download._DownloadGlanceImage(
+            self.context, self.task.task_id, self.task_type,
+            self.action_wrapper, ['foo'],
+            'RegionTwo', uuidsentinel.remote_image, 'public')
+
+        with mock.patch('urllib.request') as mock_request:
+            mock_opener = mock.MagicMock()
+            mock_opener.open.return_value = mock.MagicMock()
+            mock_request.build_opener.return_value = mock_opener
+            mock_add.return_value = ["path", image_size]
+
+            self.assertEqual(glance_download_task.execute(image_size), "path")
+
+            mock_enforce_quota.assert_called_once_with(
+                self.context, self.context.owner, delta=2)
+            mock_add.assert_called_once()
+
+    @mock.patch('glance.quota.keystone.enforce_image_staging_total')
+    @mock.patch('glance.common.utils.socket.getaddrinfo')
+    @mock.patch.object(filesystem.Store, 'add')
+    @mock.patch('glance.async_.utils.get_glance_endpoint')
+    def test_glance_download_rejects_over_stage_quota(
+            self, mock_gge, mock_add, mock_getaddrinfo, mock_enforce_quota):
+        mock_enforce_quota.side_effect = exception.LimitExceeded
+        mock_getaddrinfo.return_value = [
+            ('', '', '', '', ('93.184.216.34', 80))]
+        mock_gge.return_value = 'https://other.cloud.foo/image'
+        glance_download_task = glance_download._DownloadGlanceImage(
+            self.context, self.task.task_id, self.task_type,
+            self.action_wrapper, ['foo'],
+            'RegionTwo', uuidsentinel.remote_image, 'public')
+
+        with mock.patch('urllib.request') as mock_request:
+            mock_opener = mock.MagicMock()
+            mock_opener.open.return_value = mock.MagicMock()
+            mock_request.build_opener.return_value = mock_opener
+
+            self.assertRaises(exception.LimitExceeded,
+                              glance_download_task.execute, 2 * units.Mi)
+
+            mock_add.assert_not_called()
+
     @mock.patch('glance.common.scripts.utils.open_external_uri')
     @mock.patch('glance.async_.utils.get_glance_endpoint')
     def test_glance_download_wrong_download_url(self, mock_gge,

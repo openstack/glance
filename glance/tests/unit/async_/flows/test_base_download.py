@@ -22,6 +22,7 @@ from taskflow.types import failure
 
 from glance.async_.flows import api_image_import
 import glance.common.exception
+import glance.context
 from glance import domain
 import glance.tests.unit.utils as unit_test_utils
 import glance.tests.utils as test_utils
@@ -64,21 +65,23 @@ class TestBaseDownloadTask(test_utils.BaseTestCase):
                                                task_input=task_input)
 
         self.task_id = self.task.task_id
+        self.context = glance.context.RequestContext(project_id=TENANT1,
+                                                     auth_token='token')
         self.action_wrapper = api_image_import.ImportActionWrapper(
             self.image_repo, self.image_id, self.task_id)
         self.image_repo.get.return_value = mock.MagicMock(
             extra_properties={'os_glance_import_task': self.task_id})
         self.base_download_task = unit_test_utils.FakeBaseDownloadPlugin(
-            self.task.task_id, self.task_type, self.action_wrapper,
-            ['foo'], self.plugin_name)
+            self.context, self.task.task_id, self.task_type,
+            self.action_wrapper, ['foo'], self.plugin_name)
         self.base_download_task._path = "/path/to_downloaded_data"
 
     def test_base_download_node_staging_uri_is_none(self):
         self.config(node_staging_uri=None)
         self.assertRaises(glance.common.exception.BadTaskConfiguration,
                           unit_test_utils.FakeBaseDownloadPlugin,
-                          self.task.task_id, self.task_type, self.uri,
-                          self.action_wrapper, ['foo'])
+                          self.context, self.task.task_id, self.task_type,
+                          self.action_wrapper, ['foo'], self.plugin_name)
 
     @mock.patch.object(cfg.ConfigOpts, "set_override")
     def test_base_download_node_store_initialization_failed(
@@ -87,8 +90,9 @@ class TestBaseDownloadTask(test_utils.BaseTestCase):
             mock_load_store.return_value = None
             self.assertRaises(glance.common.exception.BadTaskConfiguration,
                               unit_test_utils.FakeBaseDownloadPlugin,
-                              self.task.task_id, self.task_type, self.uri,
-                              self.action_wrapper, ['foo'])
+                              self.context, self.task.task_id,
+                              self.task_type, self.action_wrapper,
+                              ['foo'], self.plugin_name)
             mock_override.assert_called()
 
     def test_base_download_delete_staging_image_not_exist(self):

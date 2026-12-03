@@ -20,10 +20,12 @@ import glance_store as store_api
 from glance_store import backend
 from oslo_config import cfg
 from oslo_log import log as logging
+from oslo_utils import units
 from taskflow import task
 
 from glance.common import exception
 from glance.i18n import _, _LE
+from glance.quota import keystone as ks_quota
 
 LOG = logging.getLogger(__name__)
 
@@ -34,8 +36,9 @@ class BaseDownload(task.Task, metaclass=abc.ABCMeta):
 
     default_provides = 'file_uri'
 
-    def __init__(self, task_id, task_type, action_wrapper, stores,
+    def __init__(self, context, task_id, task_type, action_wrapper, stores,
                  plugin_name):
+        self.context = context
         self.task_id = task_id
         self.task_type = task_type
         self.image_id = action_wrapper.image_id
@@ -62,6 +65,10 @@ class BaseDownload(task.Task, metaclass=abc.ABCMeta):
                 raise exception.BadTaskConfiguration(msg)
 
             self.store = self._build_store()
+
+    def _enforce_stage_quota(self, size):
+        ks_quota.enforce_image_staging_total(
+            self.context, self.context.owner, delta=size // units.Mi)
 
     def _build_store(self):
         # NOTE(flaper87): Due to the nice glance_store api (#sarcasm), we're

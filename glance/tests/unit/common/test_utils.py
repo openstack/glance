@@ -353,6 +353,17 @@ class TestUtils(test_utils.BaseTestCase):
         meat = b''.join(chunks)
         self.assertEqual(b'aaabbbcccdddeeefffggghhh', meat)
 
+    def test_reader_close(self):
+        source = mock.MagicMock()
+        cooperative_reader = utils.CooperativeReader(source)
+        cooperative_reader.close()
+        source.close.assert_called_once_with()
+
+        wrapped_reader = mock.MagicMock()
+        limiting_reader = utils.LimitingReader(wrapped_reader, 1)
+        limiting_reader.close()
+        wrapped_reader.close.assert_called_once_with()
+
     def test_cooperative_reader_unbounded_read_on_iterator(self):
         """Ensure cooperative reader is happy with empty iterators"""
         data = b'abcdefgh'
