@@ -101,6 +101,8 @@ class TestImportTask(test_utils.BaseTestCase):
                          kw_args.get('prlimit'))
 
     def test_import_flow(self):
+        fake_interpreter = '/usr/bin/python3.10'
+        self.config(python_interpreter=fake_interpreter, group='wsgi')
         self.config(engine_mode='serial',
                     group='taskflow_executor')
 
@@ -146,6 +148,8 @@ class TestImportTask(test_utils.BaseTestCase):
                                  self.image.locations[0]['url'])
 
                 self._assert_qemu_process_limits(tmock)
+                self.assertEqual(fake_interpreter,
+                                 tmock.call_args.kwargs.get('python_exec'))
 
     def test_import_flow_missing_work_dir(self):
         self.config(engine_mode='serial', group='taskflow_executor')

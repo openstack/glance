@@ -16,6 +16,7 @@
 import json
 
 from oslo_concurrency import processutils as putils
+from oslo_config import cfg
 from oslo_log import log as logging
 from oslo_utils import excutils
 from taskflow.patterns import linear_flow as lf
@@ -25,6 +26,7 @@ from glance.i18n import _LE
 
 
 LOG = logging.getLogger(__name__)
+CONF = cfg.CONF
 
 
 class _Introspect(utils.OptionalTask):
@@ -44,10 +46,12 @@ class _Introspect(utils.OptionalTask):
         :param file_path: Path to the file being introspected
         """
 
+        python = CONF.wsgi.python_interpreter
         try:
             stdout, stderr = putils.trycmd('qemu-img', 'info',
                                            '--output=json', file_path,
                                            prlimit=utils.QEMU_IMG_PROC_LIMITS,
+                                           python_exec=python,
                                            log_errors=putils.LOG_ALL_ERRORS)
         except OSError as exc:
             # NOTE(flaper87): errno == 2 means the executable file

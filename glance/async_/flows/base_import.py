@@ -157,12 +157,14 @@ class _ImportToFS(task.Task):
 
         path = self.store.add(image_id, data, size, context=None)[0]
 
+        python = CONF.wsgi.python_interpreter
         try:
             # NOTE(flaper87): Consider moving this code to a common
             # place that other tasks can consume as well.
             stdout, stderr = putils.trycmd('qemu-img', 'info',
                                            '--output=json', path,
                                            prlimit=utils.QEMU_IMG_PROC_LIMITS,
+                                           python_exec=python,
                                            log_errors=putils.LOG_ALL_ERRORS)
         except OSError as exc:
             with excutils.save_and_reraise_exception():
