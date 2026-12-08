@@ -14,6 +14,7 @@
 #    License for the specific language governing permissions and limitations
 #    under the License.
 
+import ddt
 import io
 import ipaddress
 import socket
@@ -182,6 +183,7 @@ class TestCinderStoreUtils(base.MultiStoreClearingUnitTest):
             modify_source_url=True)
 
 
+@ddt.ddt
 class TestUtils(test_utils.BaseTestCase):
     """Test routines in glance.utils"""
 
@@ -861,6 +863,68 @@ class TestUtils(test_utils.BaseTestCase):
         self.config(default_backend="http", group="glance_store")
         loc_url = BASE_URI
         self.assertTrue(utils.is_http_store_configured(loc_url))
+
+    @ddt.data(
+        {
+            'properties': {
+                'os_encrypt_key_id': mock.sentinel.new_key_id,
+                'os_encrypt_key_deletion_policy': mock.sentinel.new_del_policy
+            },
+            'expected_result': mock.sentinel.new_key_id,
+        },
+        {
+            'properties': {
+                'cinder_encryption_key_id': mock.sentinel.old_key_id,
+                'cinder_encryption_key_deletion_policy':
+                    mock.sentinel.old_del_policy
+            },
+            'expected_result': mock.sentinel.old_key_id,
+        },
+        {
+            'properties': {
+                'foo': 'bar'
+            },
+            'expected_result': None,
+        }
+    )
+    @ddt.unpack
+    def test_get_image_encryption_key_id(self, properties, expected_result):
+        self.assertEqual(
+            expected_result,
+            utils.get_encryption_key_id_from_image(properties)
+        )
+
+    @ddt.data(
+        {
+            'properties': {
+                'os_encrypt_key_id': mock.sentinel.new_key_id,
+                'os_encrypt_key_deletion_policy': mock.sentinel.new_del_policy
+            },
+            'expected_result': mock.sentinel.new_del_policy,
+        },
+        {
+            'properties': {
+                'cinder_encryption_key_id': mock.sentinel.old_key_id,
+                'cinder_encryption_key_deletion_policy':
+                    mock.sentinel.old_del_policy
+            },
+            'expected_result': mock.sentinel.old_del_policy,
+        },
+        {
+            'properties': {
+                'foo': 'bar'
+            },
+            'expected_result': None,
+        }
+    )
+    @ddt.unpack
+    def test_get_image_encryption_key_deletion_policy(self,
+                                                      properties,
+                                                      expected_result):
+        self.assertEqual(
+            expected_result,
+            utils.get_encryption_key_deletion_policy_from_image(properties)
+        )
 
 
 class SplitFilterOpTestCase(test_utils.BaseTestCase):

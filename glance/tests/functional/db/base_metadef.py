@@ -787,7 +787,7 @@ class MetadefLoadUnloadTests:
         'OS::Compute::AggregateNumInstancesFilter': 1,
         'OS::Compute::HostCapabilities': 7,
         'OS::Compute::VirtCPUTopology': 6,
-        'OS::Glance::CommonImageProperties': 9,
+        'OS::Glance::CommonImageProperties': 12,
         'OS::Compute::GuestShutdownBehavior': 1,
         'OS::Compute::VMwareFlavor': 2,
         'OS::Compute::TPM': 2,

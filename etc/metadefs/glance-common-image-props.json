@@ -45,16 +45,39 @@
         },
         "cinder_encryption_key_id": {
             "title": "Cinder Encryption Key ID",
-            "description": "Identifier in the OpenStack Key Management Service for the encryption key for the Block Storage Service to use when mounting a volume created from this image",
+            "description": "(DEPRECATED) Identifier in the OpenStack Key Management Service for the encryption key for the Block Storage Service to use when mounting a volume created from this image. This property is deprecated in favor of 'os_encrypt_key_id'.",
             "type": "string"
         },
         "cinder_encryption_key_deletion_policy": {
             "title": "Cinder Encryption Key Deletion Policy",
-            "description": "States the condition under which the Image Service will delete the object associated with the 'cinder_encryption_key_id' image property.  If this property is missing, the Image Service will take no action",
+            "description": "(DEPRECATED) States the condition under which the Image Service will delete the object associated with the 'cinder_encryption_key_id' image property.  If this property is missing, the Image Service will take no action. This property is deprecated in favor of 'os_encrypt_key_deletion_policy'.",
             "type": "string",
             "enum": [
                 "on_image_deletion",
                 "do_not_delete"
+            ]
+        },
+        "os_encrypt_key_id": {
+            "title": "Image Encryption Key ID",
+            "description": "Identifier in the OpenStack Key Management Service for the encryption key for the image. Image-consuming services may use this key to decrypt the image data.",
+            "type": "string"
+        },
+        "os_encrypt_key_deletion_policy": {
+            "title": "Image Encryption Key Deletion Policy",
+            "description": "States the condition under which the Image Service will delete the object associated with the 'os_encrypt_key_id' image property. If this property is missing, the Image Service will take no action.",
+            "type": "string",
+            "enum": [
+                "on_image_deletion",
+                "do_not_delete"
+            ]
+        },
+        "os_encrypt_format": {
+            "title": "Image Encryption Format",
+            "description": "Identifies the format or mechanism used to encrypt the image. In conjunction with 'container_format' and 'disk_format' this property further determines which mechanism for decryption is to be used by consuming services.",
+            "type": "string",
+            "enum": [
+                "LUKSv1",
+                "LUKSv2"
             ]
         }
     }

@@ -52,15 +52,30 @@ description
   A brief human-readable string, suitable for display in a user interface,
   describing the image.
 
-cinder_encryption_key_id
+os_encrypt_key_id
   Identifier in the OpenStack Key Management Service for the encryption key for
-  the Block Storage Service to use when mounting a volume created from this
-  image.
+  the image. Image-consuming services may use this key to decrypt the image
+  data.
+
+os_encrypt_format
+  Identifies the mechanism used to encrypt the image, for example "LUKSv1".
+
+os_encrypt_key_deletion_policy
+  States the condition under which the Image Service will delete the object
+  associated with the 'os_encrypt_key_id' image property. If this
+  property is missing, the Image Service will take no action.
+
+cinder_encryption_key_id
+  (Deprecated) Identifier in the OpenStack Key Management Service for the
+  encryption key for the Block Storage Service to use when mounting a volume
+  created from this image. This property is deprecated and superseded by
+  'os_encrypt_key_id'.
 
 cinder_encryption_key_deletion_policy
-  States the condition under which the Image Service will delete the object
-  associated with the 'cinder_encryption_key_id' image property. If this
-  property is missing, the Image Service will take no action.
+  (Deprecated) States the condition under which the Image Service will delete
+  the object associated with the 'cinder_encryption_key_id' image property. If
+  this property is missing, the Image Service will take no action. This
+  property is deprecated and superseded by 'os_encrypt_key_deletion_policy'.
 
 This file is the default schema. An operator can modify
 ``/etc/glance/schema-image.json`` to include arbitrary properties.

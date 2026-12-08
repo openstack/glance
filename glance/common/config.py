@@ -93,7 +93,7 @@ Related Options:
 image_format_opts = [
     cfg.ListOpt('container_formats',
                 default=['ami', 'ari', 'aki', 'bare', 'ovf', 'ova', 'docker',
-                         'compressed'],
+                         'compressed', 'luks'],
                 help=_("Supported values for the 'container_format' "
                        "image attribute"),
                 deprecated_opts=[cfg.DeprecatedOpt('container_formats',

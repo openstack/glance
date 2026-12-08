@@ -27,6 +27,7 @@ from taskflow import task
 
 from glance.async_ import utils
 from glance.common import exception
+from glance.common import utils as common_utils
 from glance.i18n import _, _LI
 
 LOG = logging.getLogger(__name__)
@@ -123,6 +124,12 @@ class _ConvertImage(task.Task):
                                              'target': target_format}
         self.dest_path = dest_path
         source_format = action.image_disk_format
+
+        # NOTE(mhen): Exclude encrypted images from conversion. We do not want
+        # to remove this protection without the user knowing.
+        has_encryption_key = common_utils.get_encryption_key_id_from_image(
+            action.image_extra_properties) is not None
+
         inspector = self._inspect_path(self.src_path)
 
         detected_format = str(inspector)
@@ -143,10 +150,37 @@ class _ConvertImage(task.Task):
             LOG.error('Image claimed to be %s format but format '
                       'inspection found: ISO', source_format)
             raise RuntimeError("Image has disallowed configuration")
+        elif action.image_container_format == 'luks' and has_encryption_key:
+            if detected_format == 'luks':
+                LOG.debug("Avoiding conversion of an encrypted image %s having"
+                          " `luks` container format.", self.image_id)
+                return file_path
+            else:
+                # NOTE(mhen): we do this check before comparing detected_format
+                # to source_format below because from an API point of view,
+                # 'luks' is the container_format, not the source_format (disk
+                # format), which *will* be different from detected_format.
+                LOG.error('Image claimed to be of luks container format but '
+                          'failed format inspection')
+                raise RuntimeError('Image format mismatch')
         elif detected_format != source_format:
             LOG.error('Image claimed to be %s format failed format '
                       'inspection', source_format)
             raise RuntimeError('Image format mismatch')
+        elif source_format == 'qcow2' and has_encryption_key:
+            if target_format == 'qcow2':
+                LOG.debug("Avoiding conversion of encrypted image %s having "
+                          "`qcow2` disk format", self.image_id)
+                return file_path
+            else:
+                # NOTE(mhen): silently storing qcow2 instead of converting when
+                # the target format differs would be bad for raw-only storage
+                # backends configured with output_format=raw, hence reject it
+                LOG.error("Refusing to convert encrypted qcow2 image %(iid)s "
+                          "to different target format %(tgf)s",
+                          {'iid': self.image_id, 'tgf': target_format})
+                raise RuntimeError('Encrypted qcow2 image ineligible for '
+                                   'conversion')
 
         try:
             stdout, stderr = putils.trycmd("qemu-img", "info",

@@ -943,3 +943,42 @@ def is_http_store_configured(url):
         return 'http' in enabled_backends.values()
     else:
         return 'http' in CONF.glance_store.stores
+
+
+def get_encryption_key_id_from_image(image_extra_properties):
+    """Extract encryption key id from image properties.
+
+    Will return the value of the 'os_encrypt_key_id' property or otherwise
+    fall back to the deprecated 'cinder_encryption_key_id' property,
+    supporting both naming schemes, with 'os_encrypt_key_id' taking
+    precedence.
+
+    Returns None if neither property is present.
+    """
+    # NOTE(mhen): Remove support for cinder_encryption_key_id once
+    # deprecation period is over, directly access the property in the
+    # calling code by its new name and remove this helper function
+    # entirely.
+    return image_extra_properties.get(
+        'os_encrypt_key_id') or image_extra_properties.get(
+            'cinder_encryption_key_id', None)
+
+
+def get_encryption_key_deletion_policy_from_image(image_extra_properties):
+    """Extract encryption key deletion policy from image properties.
+
+    Will return the value of the 'os_encrypt_key_deletion_policy' property
+    or otherwise fall back to the deprecated
+    'cinder_encryption_key_deletion_policy' property, supporting both
+    naming schemes, with 'os_encrypt_key_deletion_policy' taking
+    precedence.
+
+    Returns None if neither property is present.
+    """
+    # NOTE(mhen): Remove support for cinder_encryption_key_deletion_policy
+    # once deprecation period is over, directly access the property in the
+    # calling code by its new name and remove this helper function
+    # entirely.
+    return image_extra_properties.get(
+        'os_encrypt_key_deletion_policy') or image_extra_properties.get(
+            'cinder_encryption_key_deletion_policy', None)

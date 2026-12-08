@@ -613,3 +613,136 @@ class TestConvertImageTask(test_utils.BaseTestCase):
                                                  self.wrapper,
                                                  self.stores)
         self.assertEqual(fake_interpreter, convert.python)
+
+    @mock.patch('os.remove')
+    @mock.patch('oslo_concurrency.processutils.trycmd')
+    @mock.patch('glance.async_.flows.plugins.image_conversion.LOG')
+    def test_image_convert_excluded_for_luks(self, mock_log, mock_run,
+                                             mock_remove,
+                                             fmt='raw'):
+        image_convert = image_conversion._ConvertImage(self.context,
+                                                       self.task.task_id,
+                                                       self.task_type,
+                                                       self.wrapper,
+                                                       self.stores)
+        self.task_repo.get.return_value = self.task
+        image = mock.MagicMock(image_id=self.image_id, virtual_size=None,
+                               extra_properties={
+                                   'os_glance_import_task': self.task.task_id,
+                                   'os_encrypt_key_id': UUID1,
+                                   'os_encrypt_format': 'LUKSv1'
+                               },
+                               disk_format=fmt,
+                               container_format='luks')
+
+        self.img_repo.get.return_value = image
+        inspector = self.detect_file_format_mock.return_value
+        inspector.__str__.return_value = 'luks'
+
+        ret = image_convert.execute('file:///test/path.raw')
+        mock_run.assert_not_called()
+        self.assertEqual(ret, 'file:///test/path.raw')
+        self.assertEqual(fmt, image.disk_format)
+        self.assertEqual('luks', image.container_format)
+        mock_log.debug.assert_called_once_with(
+            "Avoiding conversion of an encrypted image %s having"
+            " `luks` container format.", self.image_id)
+
+    @mock.patch('os.remove')
+    @mock.patch('oslo_concurrency.processutils.trycmd')
+    @mock.patch('glance.async_.flows.plugins.image_conversion.LOG')
+    def test_image_convert_luks_format_mismatch(self, mock_log, mock_run,
+                                                mock_remove,
+                                                fmt='raw'):
+        image_convert = image_conversion._ConvertImage(self.context,
+                                                       self.task.task_id,
+                                                       self.task_type,
+                                                       self.wrapper,
+                                                       self.stores)
+        self.task_repo.get.return_value = self.task
+        image = mock.MagicMock(image_id=self.image_id, virtual_size=None,
+                               extra_properties={
+                                   'os_glance_import_task': self.task.task_id,
+                                   'os_encrypt_key_id': UUID1,
+                                   'os_encrypt_format': 'LUKSv1'
+                               },
+                               disk_format=fmt,
+                               container_format='luks')
+
+        self.img_repo.get.return_value = image
+        inspector = self.detect_file_format_mock.return_value
+        inspector.__str__.return_value = 'qcow2'
+
+        e = self.assertRaises(RuntimeError,
+                              image_convert.execute, 'file:///test/path.raw')
+        self.assertEqual('Image format mismatch', str(e))
+        mock_run.assert_not_called()
+
+    @mock.patch('os.remove')
+    @mock.patch('oslo_concurrency.processutils.trycmd')
+    @mock.patch('glance.async_.flows.plugins.image_conversion.LOG')
+    def test_image_convert_excluded_for_encrypted_qcow2(self, mock_log,
+                                                        mock_run,
+                                                        mock_remove,
+                                                        cnt_fmt='bare'):
+        image_convert = image_conversion._ConvertImage(self.context,
+                                                       self.task.task_id,
+                                                       self.task_type,
+                                                       self.wrapper,
+                                                       self.stores)
+        self.task_repo.get.return_value = self.task
+        image = mock.MagicMock(image_id=self.image_id, virtual_size=None,
+                               extra_properties={
+                                   'os_glance_import_task': self.task.task_id,
+                                   'os_encrypt_key_id': UUID1,
+                                   'os_encrypt_format': 'LUKSv1'
+                               },
+                               disk_format='qcow2',
+                               container_format=cnt_fmt)
+
+        self.img_repo.get.return_value = image
+        inspector = self.detect_file_format_mock.return_value
+        inspector.__str__.return_value = 'qcow2'
+
+        ret = image_convert.execute('file:///test/path.raw')
+        mock_run.assert_not_called()
+        self.assertEqual(ret, 'file:///test/path.raw')
+        self.assertEqual('qcow2', image.disk_format)
+        self.assertEqual(cnt_fmt, image.container_format)
+        mock_log.debug.assert_called_once_with(
+            "Avoiding conversion of encrypted image %s"
+            " having `qcow2` disk format", self.image_id)
+
+    @mock.patch('os.remove')
+    @mock.patch('oslo_concurrency.processutils.trycmd')
+    @mock.patch('glance.async_.flows.plugins.image_conversion.LOG')
+    def test_image_convert_encrypted_qcow2_format_mismatch(self, mock_log,
+                                                           mock_run,
+                                                           mock_remove,
+                                                           cnt_fmt='bare'):
+        self.config(output_format='raw',
+                    group='image_conversion')
+        image_convert = image_conversion._ConvertImage(self.context,
+                                                       self.task.task_id,
+                                                       self.task_type,
+                                                       self.wrapper,
+                                                       self.stores)
+        self.task_repo.get.return_value = self.task
+        image = mock.MagicMock(image_id=self.image_id, virtual_size=None,
+                               extra_properties={
+                                   'os_glance_import_task': self.task.task_id,
+                                   'os_encrypt_key_id': UUID1,
+                                   'os_encrypt_format': 'LUKSv1'
+                               },
+                               disk_format='qcow2',
+                               container_format=cnt_fmt)
+
+        self.img_repo.get.return_value = image
+        inspector = self.detect_file_format_mock.return_value
+        inspector.__str__.return_value = 'qcow2'
+
+        e = self.assertRaises(RuntimeError,
+                              image_convert.execute, 'file:///test/path.raw')
+        self.assertEqual('Encrypted qcow2 image ineligible for conversion',
+                         str(e))
+        mock_run.assert_not_called()

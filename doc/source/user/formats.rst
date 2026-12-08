@@ -78,6 +78,7 @@ qcow2
   KVM hypervisor.  It uses a sparse representation, so the image size
   is smaller than a raw format file of the same virtual disk.  It can
   expand dynamically and supports Copy on Write.
+  It additionally supports optional encryption using the LUKS v1 format.
 
 The `AKI/AMI/ARI
 <http://docs.aws.amazon.com/AWSEC2/latest/UserGuide/AMIs.html>`_
@@ -161,3 +162,14 @@ compressed
 
   Consult the documentation for the service that will consume your
   image for details.
+
+luks
+  The `LUKS <https://en.wikipedia.org/wiki/Linux_Unified_Key_Setup>`_ format
+  is an encrypted image format. In contrast to the ``qcow2`` ``disk_format``
+  with LUKS encryption extension, this format is a block data encryption
+  layer which contains the image payload.
+
+  The inner payload's format is specified by ``disk_format`` and is limited to
+  either ``raw`` or ``gpt``. Other disk formats are not supported as the
+  payload of LUKS-encrypted images.
+

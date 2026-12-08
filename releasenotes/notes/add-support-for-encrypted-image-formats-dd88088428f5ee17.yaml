@@ -1,0 +1,45 @@
+---
+prelude: >
+    This release adds standardization for encrypted images. Previously, only
+    images created by Cinder from volumes with an encrypted volume type were
+    encrypted and possessed metadata properties specific to this use case.
+    With this standardization, the use case of encrypted images is broadened
+    to a more generic level, making image encryption accessible to further
+    consuming services as well as end-users. This is achieved by introducing
+    new formats and metadata properties along with the corresponding handling.
+upgrade:
+  - |
+    Introduces the ``luks`` container_format for LUKS-encrypted images with
+    ``raw`` or ``gpt`` disk_format.
+    Extends the existing ``qcow2`` disk_format by support for LUKS encryption.
+
+    Encrypted images referencing an encryption key in the key manager will now
+    register/unregister themselves as Secret Consumers in the Key Manager API
+    when created/deleted respectively.
+
+    Note that existing images formerly created by Cinder based on encrypted
+    volumes will not retroactively register themselves as Secret Consumers on
+    their keys. Such images may log a warning concerning Secret Consumers in
+    Glance during their deletion but will adhere to their key deletion policy
+    as usual. Since the keys for such images were cloned and managed solely
+    by Cinder itself, this does not have any impact on the availability of
+    those keys.
+
+    Support for standardized image encryption handling is implemented by the
+    following new properties:
+
+    * ``os_encrypt_key_id`` (replacing ``cinder_encryption_key_id``)
+
+    * ``os_encrypt_key_deletion_policy``
+      (replacing ``cinder_encryption_key_deletion_policy``)
+
+    * ``os_encrypt_format``
+deprecations:
+  - |
+    The following metadata properties are now deprecated:
+
+    * The property ``cinder_encryption_key_id`` is deprecated and superseded
+      by ``os_encrypt_key_id``.
+
+    * The property ``cinder_encryption_key_deletion_policy`` is deprecated and
+      superseded by ``os_encrypt_key_deletion_policy``.
