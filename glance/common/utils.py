@@ -97,8 +97,6 @@ IMAGE_META_HEADERS = ['x-image-meta-location', 'x-image-meta-size',
                       'x-image-meta-protected', 'x-image-meta-deleted',
                       'x-image-meta-virtual_size']
 
-GLANCE_TEST_SOCKET_FD_STR = 'GLANCE_TEST_SOCKET_FD'
-
 
 def chunkreadable(iter, chunk_size=65536):
     """
@@ -646,17 +644,6 @@ def setup_remote_pydev_debug(host, port):
     except Exception:
         with excutils.save_and_reraise_exception():
             LOG.exception(error_msg)
-
-
-def get_test_suite_socket():
-    if GLANCE_TEST_SOCKET_FD_STR in os.environ:
-        fd = int(os.environ[GLANCE_TEST_SOCKET_FD_STR])
-        sock = socket.fromfd(fd, socket.AF_INET, socket.SOCK_STREAM)
-        sock.listen(4096)
-        del os.environ[GLANCE_TEST_SOCKET_FD_STR]
-        os.close(fd)
-        return sock
-    return None
 
 
 def is_valid_hostname(hostname):
