@@ -25,6 +25,7 @@ from unittest import mock
 import urllib
 import uuid
 
+from castellan.tests.unit.key_manager import mock_key_manager
 import fixtures
 import glance_store
 
@@ -4765,3 +4766,59 @@ class TestMultipleBackendsLocationApi(functional.SynchronousAPIBase):
         self.assertEqual(200, response.status_code, response.text)
         output = jsonutils.loads(response.text)
         self.assertEqual(url, output[0]['url'])
+
+
+class TestEncryptedImageSecretConsumers(functional.SynchronousAPIBase):
+
+    def setUp(self):
+        super(TestEncryptedImageSecretConsumers, self).setUp()
+        self.api_methods = ImageAPIHelper(self.api_get, self.api_post,
+                                          self.api_put, self.api_delete)
+        self.key_manager = mock_key_manager.MockKeyManager()
+        patcher = mock.patch('castellan.key_manager.API',
+                             return_value=self.key_manager)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _create_secret(self):
+        secret = mock.Mock(consumers=[])
+        secret_id = self.key_manager.store(context.get_admin_context(),
+                                           secret)
+        return secret, secret_id
+
+    def _create_encrypted_image(self, secret_id):
+        image_id = self.api_methods.create_and_verify_image(
+            name='image-id',
+            container_format='luks',
+            disk_format='raw',
+            additional_properties={
+                'visibility': 'private',
+                'os_encrypt_key_id': secret_id,
+                'os_encrypt_key_deletion_policy': 'on_image_deletion',
+                'os_encrypt_format': 'LUKSv1',
+            }
+        )
+
+        return image_id
+
+    def test_create_encrypted_image_secret_consumers(self):
+        self.start_server()
+        secret, secret_id = self._create_secret()
+
+        # Secret consumer must be absent before the image is created
+        self.assertEqual(0, len(secret.consumers))
+
+        image_id = self._create_encrypted_image(secret_id)
+
+        # Secret consumer must be present after the image is created
+        self.assertEqual(1, len(secret.consumers))
+        self.assertEqual({'service': 'glance',
+                          'resource_type': 'image',
+                          'resource_id': image_id}, secret.consumers[0])
+
+        self.api_methods.delete_image(image_id)
+        self.api_methods.assert_image_not_found(image_id)
+        self.api_methods.verify_empty_image_list()
+
+        # Secret consumer must be absent after the image is deleted
+        self.assertEqual(0, len(secret.consumers))
