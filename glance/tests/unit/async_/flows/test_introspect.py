@@ -65,6 +65,8 @@ class TestImportTask(test_utils.BaseTestCase):
         glance_store.create_stores(CONF)
 
     def test_introspect_success(self):
+        fake_interpreter = '/usr/bin/python3.10'
+        self.config(python_interpreter=fake_interpreter, group='wsgi')
         image_create = introspect._Introspect(self.task.task_id,
                                               self.task_type,
                                               self.img_repo)
@@ -100,6 +102,7 @@ class TestImportTask(test_utils.BaseTestCase):
             self.assertIn('prlimit', kw_args)
             self.assertEqual(async_utils.QEMU_IMG_PROC_LIMITS,
                              kw_args.get('prlimit'))
+            self.assertEqual(fake_interpreter, kw_args.get('python_exec'))
 
     def test_introspect_no_image(self):
         image_create = introspect._Introspect(self.task.task_id,
