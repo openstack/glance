@@ -425,6 +425,18 @@ class ImageProxy(NotificationProxy, domain_proxy.Image):
                        " notification: %(err)s") % {'err': err})
             LOG.error(msg)
 
+    def get_temp_url(self, store_id):
+        temp_url, expires_at = self.repo.get_temp_url(store_id)
+        _send_notification(self.notifier.info, 'image.temp_url', {
+            'image_id': self.repo.image_id,
+            'owner_id': self.repo.owner,
+            'store_id': store_id,
+            'expires_at': timeutils.isotime(expires_at),
+            'receiver_tenant_id': self.context.project_id,
+            'receiver_user_id': self.context.user_id,
+        })
+        return temp_url, expires_at
+
     def get_data(self, offset=0, chunk_size=None):
         # Due to the need of evaluating subsequent proxies, this one
         # should return a generator, the call should be done before

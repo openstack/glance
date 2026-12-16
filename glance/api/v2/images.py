@@ -1043,6 +1043,52 @@ class ImagesController(object):
 
         image_repo.save(image)
 
+    def get_temp_url(self, req, store_id, image_id):
+        if not CONF.enabled_backends:
+            raise webob.exc.HTTPNotFound()
+        if store_id not in CONF.enabled_backends:
+            msg = (_("The selected store %s is not available on this node.") %
+                   store_id)
+            raise webob.exc.HTTPBadRequest(explanation=msg)
+
+        image_repo = self.gateway.get_repo(req.context)
+        try:
+            image = image_repo.get(image_id)
+        except exception.NotAuthenticated as e:
+            raise webob.exc.HTTPUnauthorized(explanation=e.msg)
+        except exception.NotFound as e:
+            raise webob.exc.HTTPNotFound(explanation=e.msg)
+
+        # A temporary URL gives the image data to whoever holds it, so the
+        # caller must also be allowed to download the image (download_image)
+        # and to download it from this store (download_from_store).
+        api_pol = api_policy.ImageAPIPolicy(req.context, image, self.policy)
+        try:
+            api_pol.download_image()
+            api_pol.download_from_store()
+            api_pol.generate_temp_url()
+        except exception.NotFound as e:
+            raise webob.exc.HTTPNotFound(explanation=e.msg)
+        except exception.Forbidden as e:
+            raise webob.exc.HTTPForbidden(explanation=e.msg)
+
+        # This needs to happen after policy checks, otherwise it is possible
+        # to infer image status as non-active when image is shared, but
+        # get_image/download_image would deny access by a non-owner
+        if image.status != 'active':
+            msg = _("Temporary URLs are only given for 'active' images.")
+            raise webob.exc.HTTPConflict(explanation=msg)
+
+        try:
+            temp_url, expires_at = image.get_temp_url(store_id)
+        except exception.NotFound as e:
+            raise webob.exc.HTTPNotFound(explanation=e.msg)
+        except glance_store.TempURLNotSupported as e:
+            raise webob.exc.HTTPConflict(explanation=e.msg)
+
+        return {'image_id': image_id, 'store_id': store_id,
+                'temp_url': temp_url, 'expires_at': expires_at}
+
     def _delete_image_on_remote(self, image, req):
         """Proxy an image delete to a staging host.
 
@@ -2101,6 +2147,12 @@ class ResponseSerializer(wsgi.JSONResponseSerializer):
 
     def delete_from_store(self, response, result):
         response.status_int = http.NO_CONTENT
+
+    def get_temp_url(self, response, result):
+        body = dict(result, expires_at=timeutils.isotime(result['expires_at']))
+        response.unicode_body = json.dumps(body, ensure_ascii=False)
+        response.content_type = 'application/json'
+        response.cache_control = 'no-store'
 
     def delete(self, response, result):
         response.status_int = http.NO_CONTENT

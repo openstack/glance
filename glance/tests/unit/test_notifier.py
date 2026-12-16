@@ -517,6 +517,40 @@ class TestImageNotifications(utils.BaseTestCase):
         self.assertEqual('image.upload', output_log['event_type'])
         self.assertIn('Failed', output_log['payload'])
 
+    def test_image_get_temp_url_notification(self):
+        expires_at = DATETIME
+        with mock.patch.object(self.image, 'get_temp_url',
+                               return_value=('https://s3/x?sig',
+                                             expires_at)) as m:
+            result = self.image_proxy.get_temp_url('fast')
+        m.assert_called_once_with('fast')
+        self.assertEqual(('https://s3/x?sig', expires_at), result)
+        output_logs = self.notifier.get_logs()
+        self.assertEqual(1, len(output_logs))
+        output_log = output_logs[0]
+        self.assertEqual('INFO', output_log['notification_type'])
+        self.assertEqual('image.temp_url', output_log['event_type'])
+        self.assertEqual({'image_id': UUID1, 'owner_id': TENANT1,
+                          'store_id': 'fast',
+                          'expires_at': timeutils.isotime(expires_at),
+                          'receiver_tenant_id': TENANT2,
+                          'receiver_user_id': USER1},
+                         output_log['payload'])
+
+    def test_image_get_temp_url_notification_disabled(self):
+        self.config(disabled_notifications=['image.temp_url'])
+        with mock.patch.object(self.image, 'get_temp_url',
+                               return_value=('https://s3/x?sig', DATETIME)):
+            self.image_proxy.get_temp_url('fast')
+        self.assertEqual([], self.notifier.get_logs())
+
+    def test_image_get_temp_url_failure_no_notification(self):
+        with mock.patch.object(self.image, 'get_temp_url',
+                               side_effect=exception.NotFound):
+            self.assertRaises(exception.NotFound,
+                              self.image_proxy.get_temp_url, 'fast')
+        self.assertEqual([], self.notifier.get_logs())
+
 
 class TestImageMemberNotifications(utils.BaseTestCase):
     """Test Image Member Notifications work"""

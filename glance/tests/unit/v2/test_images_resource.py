@@ -37,6 +37,7 @@ import glance.api.v2.image_actions
 import glance.api.v2.images
 from glance.common import exception
 from glance.common import store_utils
+from glance.common import timeutils as glance_timeutils
 from glance import domain
 import glance.notifier
 import glance.schema
@@ -3866,6 +3867,12 @@ class TestImagesController(base.IsolatedUnitTest):
                           self.controller.delete_from_store, request,
                           "the IDs should", "not matter")
 
+    def test_get_temp_url_no_multistore(self):
+        request = unit_test_utils.get_fake_request()
+        self.assertRaises(webob.exc.HTTPNotFound,
+                          self.controller.get_temp_url, request,
+                          "the IDs should", "not matter")
+
     def test_index_with_invalid_marker(self):
         fake_uuid = str(uuid.uuid4())
         request = unit_test_utils.get_fake_request()
@@ -6733,6 +6740,16 @@ class TestImagesSerializer(test_utils.BaseTestCase):
         self.assertEqual(http.ACCEPTED, response.status_int)
         self.assertEqual('0', response.headers['Content-Length'])
 
+    def test_get_temp_url(self):
+        result = {'image_id': UUID1, 'store_id': 'fast',
+                  'temp_url': 'https://s3/x?sig', 'expires_at': DATETIME}
+        response = webob.Response()
+        self.serializer.get_temp_url(response, result)
+        self.assertEqual('application/json', response.content_type)
+        self.assertEqual('no-store', response.headers['Cache-Control'])
+        self.assertEqual(dict(result, expires_at=ISOTIME),
+                         jsonutils.loads(response.body))
+
 
 class TestImagesSerializerWithUnicode(test_utils.BaseTestCase):
 
@@ -7535,6 +7552,115 @@ class TestMultiImagesController(base.MultiIsolatedUnitTest):
         self.assertRaises(webob.exc.HTTPServiceUnavailable,
                           self.controller.delete_from_store,
                           request, "fast", UUID6)
+
+    @mock.patch.object(store, 'get_temp_url')
+    def test_get_temp_url(self, mock_get_temp_url):
+        expires_at = timeutils.utcnow(with_timezone=True)
+        mock_get_temp_url.return_value = ('https://s3/x?sig', expires_at)
+        request = unit_test_utils.get_fake_request(tenant=TENANT3)
+        result = self.controller.get_temp_url(request, 'cheap', UUID6)
+        self.assertEqual({'image_id': UUID6, 'store_id': 'cheap',
+                          'temp_url': 'https://s3/x?sig',
+                          'expires_at': expires_at}, result)
+        mock_get_temp_url.assert_called_once_with(
+            'file://%s/%s' % (self.test_dir2, UUID6), 'cheap',
+            context=request.context)
+        output_log = self.notifier.get_logs()
+        self.assertEqual(1, len(output_log))
+        self.assertEqual('image.temp_url', output_log[0]['event_type'])
+        self.assertEqual({'image_id': UUID6, 'owner_id': TENANT3,
+                          'store_id': 'cheap',
+                          'expires_at': glance_timeutils.isotime(expires_at),
+                          'receiver_tenant_id': TENANT3,
+                          'receiver_user_id': request.context.user_id},
+                         output_log[0]['payload'])
+        self.assertNotIn('temp_url', output_log[0]['payload'])
+
+    def test_get_temp_url_not_supported(self):
+        request = unit_test_utils.get_fake_request(tenant=TENANT3)
+        self.assertRaises(webob.exc.HTTPConflict,
+                          self.controller.get_temp_url,
+                          request, 'fast', UUID6)
+
+    def test_get_temp_url_invalid_store(self):
+        request = unit_test_utils.get_fake_request(tenant=TENANT3)
+        self.assertRaises(webob.exc.HTTPBadRequest,
+                          self.controller.get_temp_url,
+                          request, 'burn', UUID6)
+
+    def test_get_temp_url_no_image(self):
+        request = unit_test_utils.get_fake_request(tenant=TENANT3)
+        self.assertRaises(webob.exc.HTTPNotFound,
+                          self.controller.get_temp_url,
+                          request, 'fast', 'nonexisting')
+
+    def test_get_temp_url_not_in_store(self):
+        request = unit_test_utils.get_fake_request(tenant=TENANT3)
+        self.assertRaises(webob.exc.HTTPNotFound,
+                          self.controller.get_temp_url,
+                          request, 'empty', UUID6)
+
+    def test_get_temp_url_non_active(self):
+        request = unit_test_utils.get_fake_request(tenant=TENANT3)
+        self.assertRaises(webob.exc.HTTPConflict,
+                          self.controller.get_temp_url,
+                          request, 'fast', UUID3)
+
+    @mock.patch.object(store, 'get_temp_url')
+    def test_get_temp_url_forbidden(self, mock_get_temp_url):
+        request = unit_test_utils.get_fake_request(tenant=TENANT3)
+        allowed = {'get_image': '', 'download_image': '',
+                   'download_from_store': '', 'generate_image_temp_url': ''}
+        for denied in ('download_image', 'download_from_store',
+                       'generate_image_temp_url'):
+            # The image is visible: denying any of the policies gives 403.
+            self.controller.policy = unit_test_utils.enforcer_from_rules(
+                dict(allowed, **{denied: '!'}))
+            self.assertRaises(webob.exc.HTTPForbidden,
+                              self.controller.get_temp_url,
+                              request, 'fast', UUID6)
+        for denied in ('download_image', 'download_from_store'):
+            # The image is not visible either: 404 hides it.
+            self.controller.policy = unit_test_utils.enforcer_from_rules(
+                dict(allowed, **{denied: '!', 'get_image': '!'}))
+            self.assertRaises(webob.exc.HTTPNotFound,
+                              self.controller.get_temp_url,
+                              request, 'fast', UUID6)
+        mock_get_temp_url.assert_not_called()
+
+    def test_get_temp_url_non_active_checks_policy_first(self):
+        # A caller who does not pass the policies must not learn the image
+        # status from a 409.
+        request = unit_test_utils.get_fake_request(tenant=TENANT3)
+        rules = {'get_image': '', 'download_image': '!',
+                 'download_from_store': '', 'generate_image_temp_url': ''}
+        self.controller.policy = unit_test_utils.enforcer_from_rules(rules)
+        self.assertRaises(webob.exc.HTTPForbidden,
+                          self.controller.get_temp_url,
+                          request, 'fast', UUID3)
+        rules['get_image'] = '!'
+        self.controller.policy = unit_test_utils.enforcer_from_rules(rules)
+        self.assertRaises(webob.exc.HTTPNotFound,
+                          self.controller.get_temp_url,
+                          request, 'fast', UUID3)
+
+    @mock.patch.object(store, 'get_temp_url')
+    def test_get_temp_url_service_role_from_service_token(
+            self, mock_get_temp_url):
+        mock_get_temp_url.return_value = (
+            'https://s3/x?sig', timeutils.utcnow(with_timezone=True))
+        self.controller.policy = unit_test_utils.enforcer_from_rules({
+            'download_image': '',
+            'download_from_store': '',
+            'generate_image_temp_url': 'role:service'})
+        request = unit_test_utils.get_fake_request(tenant=TENANT3,
+                                                   roles=['member'])
+        self.assertRaises(webob.exc.HTTPForbidden,
+                          self.controller.get_temp_url,
+                          request, 'cheap', UUID6)
+        request.context.service_roles = ['service']
+        self.controller.get_temp_url(request, 'cheap', UUID6)
+        mock_get_temp_url.assert_called_once()
 
     def test_image_lazy_loading_store(self):
         # assert existing image does not have store in metadata

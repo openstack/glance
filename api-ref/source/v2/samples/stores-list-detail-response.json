@@ -7,6 +7,7 @@
             "default": "true",
             "weight": 100,
             "read_random": false,
+            "temp_url_enabled": false,
             "properties": {
                 "pool": "pool1",
                 "chunk_size": 65536,
@@ -21,6 +22,7 @@
             "weight": 200,
             "read_random": true,
             "max_concurrent_range_requests": 8,
+            "temp_url_enabled": false,
             "properties": {
                 "datadir": "fdir",
                 "chunk_size": 65536,
@@ -34,6 +36,7 @@
             "weight": 300,
             "read_random": true,
             "max_concurrent_range_requests": 8,
+            "temp_url_enabled": false,
             "properties": {
                 "volume_type": "volume1",
                 "use_multipath": false
@@ -45,6 +48,7 @@
             "description": "Entry-level store balancing price and speed",
             "weight": 400,
             "read_random": false,
+            "temp_url_enabled": false,
             "properties": {
                 "container": "container1",
                 "large_object_size": 52428,

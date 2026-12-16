@@ -283,6 +283,9 @@ class Image(object):
     def get_data(self, *args, **kwargs):
         raise NotImplementedError()
 
+    def get_temp_url(self, store_id):
+        raise NotImplementedError()
+
     def set_data(self, data, size=None, backend=None, set_active=True):
         raise NotImplementedError()
 

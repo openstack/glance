@@ -409,6 +409,13 @@ disk_format-in-request:
   in: body
   required: false
   type: enum
+expires_at:
+  description: |
+    The date and time, in ISO 8601 format and UTC, after which the temporary
+    URL stops working.
+  in: body
+  required: true
+  type: string
 file:
   description: |
     The URL for the virtual machine image file.
@@ -676,6 +683,12 @@ status:
   in: body
   required: true
   type: string
+store_id-in-body:
+  description: |
+    The identifier of the store the temporary URL reads from.
+  in: body
+  required: true
+  type: string
 stores-in-request:
   description: |
     If present contains the list of store id to import the image binary data
@@ -702,6 +715,14 @@ tasks:
   in: body
   required: true
   type: array
+temp_url:
+  description: |
+    A URL that reads the image data straight from the store, without any
+    other credential, until ``expires_at``. Whoever holds it can read the
+    image: treat it as a secret.
+  in: body
+  required: true
+  type: string
 updated_at:
   description: |
     The date and time when the resource was updated.

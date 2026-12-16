@@ -734,6 +734,15 @@ class ImageProxy(glance.domain.proxy.Image):
                       'image %s but all have failed.'), self.image.image_id)
         raise err
 
+    def get_temp_url(self, store_id):
+        for loc in self.image.locations:
+            if loc['metadata'].get('store') == store_id:
+                return self.store_api.get_temp_url(
+                    loc['url'], store_id, context=self.context)
+        msg = (_("Image %(iid)s is not stored in store %(sid)s.") %
+               {'iid': self.image.image_id, 'sid': store_id})
+        raise exception.NotFound(msg)
+
 
 class ImageMemberRepoProxy(glance.domain.proxy.Repo):
     def __init__(self, repo, image, context, store_api):

@@ -149,6 +149,7 @@ class TestDiscovery(functional.SynchronousAPIBase):
                     "read_random": True,
                     "max_concurrent_range_requests":
                         CONF.max_concurrent_range_requests,
+                    "temp_url_enabled": False,
                     "properties": {
                           "data_dir": self._store_dir('store1'),
                           "chunk_size": 65536,
@@ -162,6 +163,7 @@ class TestDiscovery(functional.SynchronousAPIBase):
                     "read_random": True,
                     "max_concurrent_range_requests":
                         CONF.max_concurrent_range_requests,
+                    "temp_url_enabled": False,
                     "properties": {
                           "data_dir": self._store_dir('store2'),
                           "chunk_size": 65536,
@@ -175,6 +177,7 @@ class TestDiscovery(functional.SynchronousAPIBase):
                     "read_random": True,
                     "max_concurrent_range_requests":
                         CONF.max_concurrent_range_requests,
+                    "temp_url_enabled": False,
                     "properties": {
                           "data_dir": self._store_dir('store3'),
                           "chunk_size": 65536,

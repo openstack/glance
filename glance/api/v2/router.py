@@ -452,6 +452,15 @@ class API(wsgi.Router):
                        controller=reject_method_resource,
                        action='reject',
                        allowed_methods='DELETE')
+        mapper.connect('/stores/{store_id}/{image_id}/tempurl',
+                       controller=images_resource,
+                       action='get_temp_url',
+                       conditions={'method': ['GET']},
+                       body_reject=True)
+        mapper.connect('/stores/{store_id}/{image_id}/tempurl',
+                       controller=reject_method_resource,
+                       action='reject',
+                       allowed_methods='GET')
 
         image_actions_resource = image_actions.create_resource()
         mapper.connect('/images/{image_id}/actions/deactivate',

@@ -15,6 +15,7 @@
 from unittest import mock
 
 import glance_store
+from glance_store import capabilities
 from oslo_config import cfg
 import webob.exc
 
@@ -126,6 +127,18 @@ class TestInfoControllers(base.MultiStoreClearingUnitTest):
         self.assertIn('stores', output)
         for store in output['stores']:
             self.assertIn('weight', store)
+
+    def test_get_stores_detail_temp_url_enabled(self):
+        fast = glance_store.get_store_from_store_identifier('fast')
+        req = unit_test_utils.get_fake_request(roles=['admin'])
+        fast.set_capabilities(capabilities.BitMasks.TEMP_URL)
+        self.addCleanup(fast.unset_capabilities,
+                        capabilities.BitMasks.TEMP_URL)
+        output = self.controller.get_stores_detail(req)
+        enabled = {store['id']: store['temp_url_enabled']
+                   for store in output['stores']}
+        self.assertTrue(enabled.pop('fast'))
+        self.assertFalse(any(enabled.values()))
 
     def test_get_stores_detail_non_admin(self):
         req = unit_test_utils.get_fake_request()

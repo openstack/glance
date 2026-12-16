@@ -123,6 +123,8 @@ image_policies = [
         description='Downloads given image',
         operations=[
             {'path': '/v2/images/{image_id}/file',
+             'method': 'GET'},
+            {'path': '/v2/stores/{store_id}/{image_id}/tempurl',
              'method': 'GET'}
         ],
         deprecated_rule=policy.DeprecatedRule(
@@ -138,6 +140,22 @@ image_policies = [
                      'selection parameters'),
         operations=[
             {'path': '/v2/images/{image_id}/file',
+             'method': 'GET'},
+            {'path': '/v2/stores/{store_id}/{image_id}/tempurl',
+             'method': 'GET'}
+        ],
+    ),
+    policy.DocumentedRuleDefault(
+        name="generate_image_temp_url",
+        check_str=base.SERVICE,
+        scope_types=['project'],
+        description=('Generates a temporary URL to read image data from a '
+                     'specific store without credentials. Evaluated with '
+                     'the roles of both the user token and the service '
+                     'token. The caller must also pass download_image and '
+                     'download_from_store.'),
+        operations=[
+            {'path': '/v2/stores/{store_id}/{image_id}/tempurl',
              'method': 'GET'}
         ],
     ),
