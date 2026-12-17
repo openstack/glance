@@ -1506,6 +1506,26 @@ class TestImagesController(base.IsolatedUnitTest):
             extra_properties=extra_props,
             tags=[])
 
+    def test_create_rejects_luks_v2(self):
+        request = unit_test_utils.get_fake_request()
+        extra_props = {
+            'os_encrypt_key_id': str(uuid.uuid4()),
+            'os_encrypt_format': 'LUKSv2'
+        }
+        self.assertRaisesRegex(
+            webob.exc.HTTPBadRequest,
+            "Invalid value for property 'os_encrypt_format'.*",
+            self.controller.create,
+            request,
+            image={
+                'name': 'image-1',
+                'container_format': 'luks',
+                'disk_format': 'raw',
+                'visibility': 'private'
+            },
+            extra_properties=extra_props,
+            tags=[])
+
     @ddt.data(
         None,
         "ami",

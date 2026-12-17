@@ -76,8 +76,7 @@
             "description": "Identifies the format or mechanism used to encrypt the image. In conjunction with 'container_format' and 'disk_format' this property further determines which mechanism for decryption is to be used by consuming services.",
             "type": "string",
             "enum": [
-                "LUKSv1",
-                "LUKSv2"
+                "LUKSv1"
             ]
         }
     }

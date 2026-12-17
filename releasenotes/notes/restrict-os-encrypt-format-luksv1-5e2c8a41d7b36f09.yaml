@@ -1,0 +1,7 @@
+---
+upgrade:
+  - |
+    The ``os_encrypt_format`` image property now accepts only ``LUKSv1``.
+    ``LUKSv2`` is rejected when an image is created. Nova and Cinder do not
+    support LUKSv2 for encrypted images yet, and Glance cannot inspect
+    LUKSv2 images. It will be accepted again once these services support it.

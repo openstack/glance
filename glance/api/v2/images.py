@@ -201,7 +201,7 @@ class ImagesController(object):
 
         os_encrypt_format = extra_properties.get('os_encrypt_format', None)
         if os_encrypt_format is not None:
-            valid_formats = ['LUKSv1', 'LUKSv2']
+            valid_formats = ['LUKSv1']
             if os_encrypt_format not in valid_formats:
                 msg = ("Invalid value for property 'os_encrypt_format'. "
                        "Must be one of: %s" % ", ".join(valid_formats))
